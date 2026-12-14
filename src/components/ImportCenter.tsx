@@ -17,6 +17,7 @@ import {
   RefreshCw,
   FolderPlus,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { ActivityAttendance, Beneficiary, Project } from '../types';
 import type { AdminTabType } from './AdminLayout';
@@ -50,6 +51,7 @@ interface ImportCenterProps {
   onCommitUnifiedImport: (params: ImportCenterCommitParams) => Promise<void>;
   onNavigateTab: (tab: AdminTabType) => void;
   onMarkBttSynced?: () => Promise<void>;
+  onClose?: () => void;
 }
 
 const ITEMS_PER_PAGE_ACTIVITIES = 25;
@@ -66,6 +68,7 @@ export default function ImportCenter({
   onCommitUnifiedImport,
   onNavigateTab,
   onMarkBttSynced,
+  onClose,
 }: ImportCenterProps) {
   const { language } = useLanguage();
   const isId = language === 'id';
@@ -429,6 +432,17 @@ export default function ImportCenter({
             <Download className="w-4 h-4 text-orange-600" />
             <span>{isId ? 'Template CSV' : 'CSV Template'}</span>
           </button>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl border border-orange-200 bg-white hover:bg-orange-50 text-slate-500 hover:text-slate-800 transition shrink-0"
+              aria-label={isId ? 'Tutup jendela import' : 'Close import window'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -538,8 +552,8 @@ export default function ImportCenter({
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               {isId
-                ? 'Dataset berisi 4.440 baris daftar hadir lapangan. Hasil rekonsiliasi otomatis: 3.211 individu unik, 120 kegiatan unik, dan 4.416 presensi valid (menggabungkan 1.229 kemunculan berulang & menolak 24 entri ganda).'
-                : 'Contains 4,440 field attendance rows. Reconciled into 3,211 unique individuals, 120 unique activities, and 4,416 valid attendances.'}
+                ? 'Dataset berisi 4.440 baris daftar hadir lapangan. Hasil rekonsiliasi otomatis: 3.211 individu unik, 118 kegiatan unik, dan 4.416 presensi valid (menggabungkan 1.229 kemunculan berulang & menolak 24 entri ganda).'
+                : 'Contains 4,440 field attendance rows. Reconciled into 3,211 unique individuals, 118 unique activities, and 4,416 valid attendances.'}
             </p>
           </div>
 

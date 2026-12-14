@@ -401,16 +401,16 @@ export function analyzeActivityBeneficiaryImport(
 
   // Index existing activities in target project (if project exists)
   const targetProject = existingProjects.find((p) => p.id === options.targetProjectId);
-  const existingActsByExactKey = new Map<string, Activity>();
-  const existingActsByTitleLoc = new Map<string, Activity>();
+  const existingActsByTitleDate = new Map<string, Activity>();
+  const existingActsByTitleOnly = new Map<string, Activity>();
   if (targetProject) {
     for (const oc of targetProject.outcomes || []) {
       for (const op of oc.outputs || []) {
         for (const act of op.activities || []) {
-          const kExact = `${normalizeText(act.title)}::${act.startDate}::${normalizeText(act.location)}`;
-          const kTitleLoc = `${normalizeText(act.title)}::${normalizeText(act.location)}`;
-          if (!existingActsByExactKey.has(kExact)) existingActsByExactKey.set(kExact, act);
-          if (!existingActsByTitleLoc.has(kTitleLoc)) existingActsByTitleLoc.set(kTitleLoc, act);
+          const kTitleDate = `${normalizeText(act.title)}::${act.startDate}`;
+          const kTitleOnly = normalizeText(act.title);
+          if (!existingActsByTitleDate.has(kTitleDate)) existingActsByTitleDate.set(kTitleDate, act);
+          if (!existingActsByTitleOnly.has(kTitleOnly)) existingActsByTitleOnly.set(kTitleOnly, act);
         }
       }
     }
@@ -628,7 +628,7 @@ export function analyzeActivityBeneficiaryImport(
     const rawActDate = findField(raw, ['activitydate', 'tanggalkegiatan', 'tanggal', 'date', 'waktu']);
     const parsedDate = parseFlexibleDate(rawActDate);
 
-    const baseActivityKey = `${normalizeText(activityTitle)}::${parsedDate.isoDate || 'nodate'}::${normalizeText(activityLocation)}`;
+    const baseActivityKey = `${normalizeText(activityTitle)}::${parsedDate.isoDate || 'nodate'}`;
     const overrideDate = options.activityDateOverrides?.[baseActivityKey];
     const resolvedDate = overrideDate || parsedDate.isoDate || defaultDate;
 
@@ -692,20 +692,20 @@ export function analyzeActivityBeneficiaryImport(
       return;
     }
 
-    // 1. Resolve Activity (match existing in project OR create planned)
+    // 1. Resolve Activity uniquely by Title + Date (merging slight location wording diffs on the same day)
     let actEntry = fileActMap.get(baseActivityKey);
     if (!actEntry) {
-      const matchedExact = existingActsByExactKey.get(
-        `${normalizeText(activityTitle)}::${resolvedDate}::${normalizeText(activityLocation)}`
+      const matchedTitleDate = existingActsByTitleDate.get(
+        `${normalizeText(activityTitle)}::${resolvedDate}`
       );
-      const matchedTitleLoc =
-        matchedExact ||
+      const matchedActivity =
+        matchedTitleDate ||
         (parsedDate.hasMissingOrMaskedDate
-          ? existingActsByTitleLoc.get(`${normalizeText(activityTitle)}::${normalizeText(activityLocation)}`)
+          ? existingActsByTitleOnly.get(normalizeText(activityTitle))
           : undefined);
 
-      const deterministicActId = matchedTitleLoc
-        ? matchedTitleLoc.id
+      const deterministicActId = matchedActivity
+        ? matchedActivity.id
         : `imp-act-${fnv1aHash(`${options.targetProjectId}::${baseActivityKey}`)}`;
 
       actEntry = {
@@ -716,15 +716,23 @@ export function analyzeActivityBeneficiaryImport(
         location: activityLocation,
         regency,
         province,
-        status: matchedTitleLoc ? 'existing_matched' : 'new',
+        status: matchedActivity ? 'existing_matched' : 'new',
         targetActivityId: deterministicActId,
-        existingActivity: matchedTitleLoc,
+        existingActivity: matchedActivity,
         rawRowCount: 0,
         participantBenKeys: new Set<string>(),
         newAttendancesCount: 0,
         duplicateAttendancesAvoided: 0,
       };
       fileActMap.set(baseActivityKey, actEntry);
+    } else if (
+      activityLocation &&
+      !actEntry.location.toLowerCase().includes(activityLocation.toLowerCase())
+    ) {
+      const combinedLoc = `${actEntry.location} / ${activityLocation}`;
+      if (combinedLoc.length <= 180) {
+        actEntry.location = combinedLoc;
+      }
     }
     actEntry.rawRowCount++;
 
@@ -1292,7 +1300,7 @@ export function downloadUnifiedImportTemplateXLSX() {
     },
     {
       'Panduan Import Kegiatan & Penerima Manfaat (Zero Double Counting)':
-        '4. ANTI DOUBLE COUNTING KEGIATAN & PRESENSI: Kegiatan dikelompokkan unik berdasarkan (Nama Kegiatan + Tanggal + Lokasi). Jika nama yang sama muncul 2x di kegiatan yang sama, presensi gandanya otomatis dibuang.',
+        '4. ANTI DOUBLE COUNTING KEGIATAN & PRESENSI: Kegiatan dikelompokkan unik berdasarkan (Nama Kegiatan + Tanggal). Jika nama yang sama muncul 2x di kegiatan yang sama, presensi gandanya otomatis dibuang.',
     },
     {
       'Panduan Import Kegiatan & Penerima Manfaat (Zero Double Counting)':
@@ -1332,4 +1340,131 @@ export function downloadUnifiedImportTemplateCSV() {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Merges any previously imported `imp-act-*` activities that share the exact same
+ * normalized Title + startDate (e.g., when two slightly different location labels
+ * existed for the same activity) and safely remaps their attendance records.
+ */
+export function reconcileDuplicateImportedActivities(
+  projects: Project[],
+  attendances: ActivityAttendance[]
+): {
+  changed: boolean;
+  updatedProjects: Project[];
+  changedProjects: Project[];
+  nextAttendances: ActivityAttendance[];
+  attIdsToDelete: string[];
+  attRecordsToUpsert: ActivityAttendance[];
+} {
+  const remap = new Map<string, string>();
+  const changedProjects: Project[] = [];
+
+  const updatedProjects = projects.map((proj) => {
+    const canonicalByKey = new Map<string, Activity>();
+    const locPartsByCanonicalId = new Map<string, string[]>();
+    const projectRemap = new Map<string, string>();
+
+    for (const oc of proj.outcomes || []) {
+      for (const op of oc.outputs || []) {
+        for (const act of op.activities || []) {
+          if (!act.id.startsWith('imp-act-')) continue;
+          const key = `${normalizeText(act.title)}::${act.startDate}`;
+          const existing = canonicalByKey.get(key);
+          if (!existing) {
+            canonicalByKey.set(key, act);
+            locPartsByCanonicalId.set(act.id, act.location ? [act.location] : []);
+          } else {
+            projectRemap.set(act.id, existing.id);
+            remap.set(act.id, existing.id);
+            const parts = locPartsByCanonicalId.get(existing.id) || [];
+            if (act.location && !parts.some((p) => p.toLowerCase() === act.location.toLowerCase())) {
+              parts.push(act.location);
+              locPartsByCanonicalId.set(existing.id, parts);
+            }
+          }
+        }
+      }
+    }
+
+    if (projectRemap.size === 0) return proj;
+
+    let impCounter = 0;
+    const nextOutcomes = (proj.outcomes || []).map((oc) => ({
+      ...oc,
+      outputs: (oc.outputs || []).map((op) => ({
+        ...op,
+        activities: (op.activities || [])
+          .filter((act) => !projectRemap.has(act.id))
+          .map((act) => {
+            if (!act.id.startsWith('imp-act-')) return act;
+            impCounter++;
+            const locs = locPartsByCanonicalId.get(act.id) || [];
+            const combinedLoc = locs.join(' / ');
+            return {
+              ...act,
+              code: `ACT-IMP.${impCounter}`,
+              location: combinedLoc.length > 0 && combinedLoc.length <= 180 ? combinedLoc : act.location,
+            };
+          }),
+      })),
+    }));
+
+    const updatedProj: Project = { ...proj, outcomes: nextOutcomes };
+    changedProjects.push(updatedProj);
+    return updatedProj;
+  });
+
+  if (remap.size === 0) {
+    return {
+      changed: false,
+      updatedProjects: projects,
+      changedProjects: [],
+      nextAttendances: attendances,
+      attIdsToDelete: [],
+      attRecordsToUpsert: [],
+    };
+  }
+
+  const existingValidPairs = new Set<string>();
+  for (const att of attendances) {
+    if (!remap.has(att.activityId)) {
+      existingValidPairs.add(`${att.activityId}::${att.beneficiaryId}`);
+    }
+  }
+
+  const attIdsToDelete: string[] = [];
+  const attRecordsToUpsert: ActivityAttendance[] = [];
+  const nextAttendances: ActivityAttendance[] = [];
+
+  for (const att of attendances) {
+    const newActId = remap.get(att.activityId);
+    if (!newActId) {
+      nextAttendances.push(att);
+      continue;
+    }
+
+    attIdsToDelete.push(att.id);
+    const pairKey = `${newActId}::${att.beneficiaryId}`;
+    if (!existingValidPairs.has(pairKey)) {
+      existingValidPairs.add(pairKey);
+      const remappedAtt: ActivityAttendance = {
+        ...att,
+        id: `imp-att-${fnv1aHash(pairKey)}`,
+        activityId: newActId,
+      };
+      nextAttendances.push(remappedAtt);
+      attRecordsToUpsert.push(remappedAtt);
+    }
+  }
+
+  return {
+    changed: true,
+    updatedProjects,
+    changedProjects,
+    nextAttendances,
+    attIdsToDelete,
+    attRecordsToUpsert,
+  };
 }

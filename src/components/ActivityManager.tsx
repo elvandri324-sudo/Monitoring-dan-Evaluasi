@@ -225,7 +225,7 @@ export default function ActivityManager({
                   className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
                 >
                   <Upload className="w-4 h-4 text-orange-600" />
-                  <span>{isId ? 'Import Data' : 'Import Data'}</span>
+                  <span>{isId ? 'Import Excel / CSV' : 'Import Excel / CSV'}</span>
                 </button>
               )}
 

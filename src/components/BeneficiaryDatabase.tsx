@@ -438,23 +438,13 @@ export default function BeneficiaryDatabase({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin && onOpenImportCenter && (
-            <button
-              onClick={onOpenImportCenter}
-              className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
-            >
-              <Upload className="w-4 h-4" />
-              {isId ? 'Import Kegiatan & Peserta' : 'Import Activities & Beneficiaries'}
-            </button>
-          )}
-
           {isAdmin && (
             <button
-              onClick={() => setShowImportModal(true)}
+              onClick={() => (onOpenImportCenter ? onOpenImportCenter() : setShowImportModal(true))}
               className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 border border-orange-200 shadow-2xs transition whitespace-nowrap shrink-0"
             >
               <Upload className="w-4 h-4 text-orange-600" />
-              {isId ? 'Import Profil Cepat' : 'Quick Profile Import'}
+              {isId ? 'Import Excel / CSV' : 'Import Excel / CSV'}
             </button>
           )}
 
@@ -488,20 +478,20 @@ export default function BeneficiaryDatabase({
 
       {/* Filter and Search Bar */}
       <div className="bg-white rounded-2xl p-4 sm:p-5 border border-orange-100 shadow-2xs space-y-3">
-        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
-          {/* Search box */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-orange-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div className="space-y-3">
+          {/* Full-width Search Box */}
+          <div className="relative w-full">
+            <Search className="w-4 h-4 text-orange-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder={isId ? 'Cari berdasarkan Nama, NIK, Desa, Suku Adat, atau Hambatan...' : 'Search by Name, ID, Village, Indigenous Community, or Barrier...'}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full text-xs pl-10 pr-3.5 py-2.5 bg-orange-50/40 border border-orange-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
+              className="w-full text-xs sm:text-sm pl-10 pr-4 py-2.5 bg-orange-50/40 border border-orange-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
             />
           </div>
 
-          {/* Quick filter pills */}
+          {/* Quick filter dropdowns */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={filterGender}

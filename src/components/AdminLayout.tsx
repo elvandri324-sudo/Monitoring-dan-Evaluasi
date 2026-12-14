@@ -26,8 +26,7 @@ import {
   Edit3,
   Building2,
   KeyRound,
-  Cloud,
-  Upload
+  Cloud
 } from 'lucide-react';
 import { Project, UserSession } from '../types';
 import { useLanguage } from '../context/LanguageContext';
@@ -37,7 +36,6 @@ export type AdminTabType =
   | 'activities' 
   | 'beneficiaries' 
   | 'groups'
-  | 'import'
   | 'indicators' 
   | 'logframe' 
   | 'reports' 
@@ -120,7 +118,6 @@ export default function AdminLayout({
     { id: 'activities', label: isId ? 'Kegiatan' : 'Activities', icon: Calendar },
     { id: 'beneficiaries', label: isId ? 'Penerima Manfaat' : 'Beneficiaries', icon: Users },
     { id: 'groups', label: isId ? 'Kelompok Dampingan' : 'Accompanied Groups', icon: Building2 },
-    { id: 'import', label: isId ? 'Import Data' : 'Import Data', icon: Upload },
     { id: 'indicators', label: isId ? 'Indikator' : 'Indicators', icon: BarChart2 },
     { id: 'logframe', label: isId ? 'Proyek & Logframe' : 'Projects & Logframe', icon: Layers },
     { id: 'reports', label: isId ? 'Laporan Proyek' : 'Project Reports', icon: FileText, badge: isId ? 'Arsip Berkas' : 'Archive' },

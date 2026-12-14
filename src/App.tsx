@@ -67,6 +67,7 @@ import {
   bttRowsToRawRecords,
   BttCompactRow,
   buildProjectWithImportedActivities,
+  reconcileDuplicateImportedActivities,
 } from './utils/activityBeneficiaryImport';
 
 const LEGACY_LOCAL_STORAGE_KEYS = [
@@ -120,6 +121,7 @@ export default function App() {
 
   const [showReportModal, setShowReportModal] = useState(false);
   const [showAccountSettingsModal, setShowAccountSettingsModal] = useState(false);
+  const [showUnifiedImportModal, setShowUnifiedImportModal] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
   // Firebase Auth & Cloud Synchronization State
@@ -140,6 +142,7 @@ export default function App() {
   const pendingWritesRef = useRef<number>(0);
   const lastLoginUpdatedUidRef = useRef<string | null>(null);
   const bttAutoImportAttemptedRef = useRef<string | null>(null);
+  const bttMergeCheckedRef = useRef<string | null>(null);
   const loginToastTimerRef = useRef<number | null>(null);
 
   // Purge any legacy browser localStorage data keys so all browsers read exclusively from Firebase
@@ -220,6 +223,7 @@ export default function App() {
         clearKnownDocMeta();
         lastLoginUpdatedUidRef.current = null;
         bttAutoImportAttemptedRef.current = null;
+        bttMergeCheckedRef.current = null;
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
@@ -1397,6 +1401,55 @@ export default function App() {
     handleCommitUnifiedImport,
   ]);
 
+  // One-time automatic reconciliation if prior 120-activity import split RT 01/02 Tanah Rata by location wording -> exact 118
+  useEffect(() => {
+    if (
+      !isCloudConnected ||
+      !workspaceSyncedOnce ||
+      !firebaseUser ||
+      !userSession ||
+      !userSession.isLoggedIn ||
+      disabledStatus ||
+      !canEdit ||
+      bttAutoSyncing
+    ) {
+      return;
+    }
+
+    if (bttMergeCheckedRef.current === firebaseUser.uid) {
+      return;
+    }
+    bttMergeCheckedRef.current = firebaseUser.uid;
+
+    const merged = reconcileDuplicateImportedActivities(projects, attendances);
+    if (!merged.changed) return;
+
+    setProjects(merged.updatedProjects);
+    setAttendances(merged.nextAttendances);
+
+    if (merged.changedProjects.length > 0) {
+      batchUpsertRecordsToCloud('projects', merged.changedProjects);
+    }
+    if (merged.attIdsToDelete.length > 0) {
+      batchDeleteRecordsFromCloud('attendances', merged.attIdsToDelete);
+    }
+    if (merged.attRecordsToUpsert.length > 0) {
+      batchUpsertRecordsToCloud('attendances', merged.attRecordsToUpsert);
+    }
+  }, [
+    isCloudConnected,
+    workspaceSyncedOnce,
+    firebaseUser,
+    userSession,
+    disabledStatus,
+    canEdit,
+    bttAutoSyncing,
+    projects,
+    attendances,
+    batchUpsertRecordsToCloud,
+    batchDeleteRecordsFromCloud,
+  ]);
+
   // Projects strictly accessible to the logged in user
   const accessibleProjects = useMemo(() => {
     if (!userSession) return sortedProjects;
@@ -1844,7 +1897,7 @@ export default function App() {
             setEditingBeneficiary(null);
             setShowBeneficiaryModal(true);
           }}
-          onOpenImportCenter={() => setCurrentTab('import')}
+          onOpenImportCenter={() => setShowUnifiedImportModal(true)}
         />
       )}
 
@@ -1862,27 +1915,7 @@ export default function App() {
           onDeleteBeneficiary={handleDeleteBeneficiary}
           onDeleteMultipleBeneficiaries={handleDeleteMultipleBeneficiaries}
           onBatchImportBeneficiaries={handleBatchImportBeneficiaries}
-          onOpenImportCenter={() => setCurrentTab('import')}
-        />
-      )}
-
-      {currentTab === 'import' && (
-        <ImportCenter
-          projects={accessibleProjects}
-          beneficiaries={userAccessibleBeneficiaries}
-          attendances={userAccessibleAttendances}
-          selectedProjectId={selectedProjectId}
-          isAdmin={canEdit}
-          bttAlreadySynced={bttAlreadySynced}
-          bttAutoSyncing={bttAutoSyncing}
-          onCommitUnifiedImport={handleCommitUnifiedImport}
-          onNavigateTab={setCurrentTab}
-          onMarkBttSynced={async () => {
-            if (firebaseUser) {
-              await markBttWorkspaceImportedFlag(firebaseUser);
-              setBttAlreadySynced(true);
-            }
-          }}
+          onOpenImportCenter={() => setShowUnifiedImportModal(true)}
         />
       )}
 
@@ -2084,6 +2117,40 @@ export default function App() {
           allUsers={users}
           onSaveAccount={handleUpdateUser}
         />
+      )}
+
+      {showUnifiedImportModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs overflow-y-auto p-3 sm:p-6 flex items-start justify-center"
+          onClick={() => setShowUnifiedImportModal(false)}
+        >
+          <div
+            className="w-full max-w-6xl bg-[#FFFBF7] rounded-2xl border border-orange-200 shadow-2xl p-4 sm:p-6 my-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ImportCenter
+              projects={accessibleProjects}
+              beneficiaries={userAccessibleBeneficiaries}
+              attendances={userAccessibleAttendances}
+              selectedProjectId={selectedProjectId}
+              isAdmin={canEdit}
+              bttAlreadySynced={bttAlreadySynced}
+              bttAutoSyncing={bttAutoSyncing}
+              onCommitUnifiedImport={handleCommitUnifiedImport}
+              onNavigateTab={(tab) => {
+                setShowUnifiedImportModal(false);
+                setCurrentTab(tab);
+              }}
+              onMarkBttSynced={async () => {
+                if (firebaseUser) {
+                  await markBttWorkspaceImportedFlag(firebaseUser);
+                  setBttAlreadySynced(true);
+                }
+              }}
+              onClose={() => setShowUnifiedImportModal(false)}
+            />
+          </div>
+        </div>
       )}
     </AdminLayout>
   );
