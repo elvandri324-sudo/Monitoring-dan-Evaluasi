@@ -357,8 +357,8 @@ export default function IndicatorChartsView({
           onClick={() => setLevelFilter('Outcome')}
           className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
             levelFilter === 'Outcome'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200/60'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200/60'
           }`}
         >
           <Target className="w-3.5 h-3.5" />
@@ -488,11 +488,13 @@ export default function IndicatorChartsView({
 
       {/* SECTION 1: Grafik Indikator Outcome */}
       {(levelFilter === 'ALL' || levelFilter === 'Outcome') && (
-      <div className="bg-white rounded-2xl border border-orange-100 shadow-2xs p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+      <div className="bg-white rounded-2xl border border-blue-200 shadow-2xs p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-blue-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Target className="w-5 h-5 text-amber-600" />
+              <div className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
+                <Target className="w-4 h-4" />
+              </div>
               {isId ? 'Grafik Indikator Outcome (Hasil Jangka Menengah)' : 'Outcome Indicators Progress (Medium-term Results)'}
             </h2>
             <p className="text-xs text-slate-500">
@@ -501,7 +503,7 @@ export default function IndicatorChartsView({
                 : 'Baseline vs. Final Target vs. Current Actual per Outcome indicator'}
             </p>
           </div>
-          <span className="px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-xs font-semibold">
+          <span className="px-3 py-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg text-xs font-semibold">
             {outcomeIndicators.length} {isId ? 'Indikator Outcome' : 'Outcome Indicators'}
           </span>
         </div>
@@ -519,10 +521,10 @@ export default function IndicatorChartsView({
                       if (active && payload && payload.length) {
                         const data = payload[0].payload;
                         return (
-                          <div className="bg-white text-slate-900 border border-orange-200 p-3 rounded-xl text-xs shadow-xl space-y-1">
-                            <p className="font-bold text-orange-700">{data.code}: {data.fullName}</p>
+                          <div className="bg-white text-slate-900 border border-blue-200 p-3 rounded-xl text-xs shadow-xl space-y-1">
+                            <p className="font-bold text-blue-700">{data.code}: {data.fullName}</p>
                             <p className="text-slate-600">Baseline: <strong className="text-slate-900">{data.baseline} {data.unit}</strong></p>
-                            <p className="text-slate-600">Target: <strong className="text-amber-700">{data.target} {data.unit}</strong></p>
+                            <p className="text-slate-600">Target: <strong className="text-blue-700">{data.target} {data.unit}</strong></p>
                             <p className="text-slate-600">{isId ? 'Realisasi Aktual:' : 'Actual:'} <strong className="text-emerald-700">{data.actual} {data.unit}</strong></p>
                             <p className="text-slate-600">{isId ? 'Capaian:' : 'Progress:'} <strong className="text-slate-900">{data.progress}%</strong> ({data.status})</p>
                           </div>
@@ -533,7 +535,7 @@ export default function IndicatorChartsView({
                   />
                   <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
                   <Bar dataKey="baseline" name={isId ? "Baseline (Nilai Awal)" : "Baseline"} fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="target" name={isId ? "Target Outcome" : "Target"} fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="target" name={isId ? "Target Outcome" : "Target"} fill="#2563eb" radius={[4, 4, 0, 0]} />
                   <Bar dataKey="actual" name={isId ? "Realisasi Aktual" : "Actual"} fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -544,10 +546,10 @@ export default function IndicatorChartsView({
               {outcomeIndicators.map(ind => {
                 const progress = ind.target > 0 ? Math.round((ind.actual / ind.target) * 100) : 0;
                 return (
-                  <div key={ind.id} className="p-3.5 rounded-xl border border-orange-100 bg-orange-50/30 flex flex-col justify-between gap-2">
+                  <div key={ind.id} className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/40 flex flex-col justify-between gap-2">
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-bold text-xs text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
+                        <span className="font-bold text-xs text-blue-800 bg-blue-100 border border-blue-200 px-2 py-0.5 rounded">
                           {ind.code}
                         </span>
                         {getStatusBadge(ind.status)}
@@ -556,14 +558,14 @@ export default function IndicatorChartsView({
                       <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{ind.definition}</p>
                     </div>
 
-                    <div className="space-y-1 pt-2 border-t border-orange-100/60">
+                    <div className="space-y-1 pt-2 border-t border-blue-200/60">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Target: <strong>{ind.target} {ind.unit}</strong></span>
-                        <span className="text-slate-700 font-bold">{isId ? 'Aktual:' : 'Actual:'} <strong className="text-emerald-600">{ind.actual} {ind.unit}</strong> ({progress}%)</span>
+                        <span className="text-slate-700 font-bold">{isId ? 'Aktual:' : 'Actual:'} <strong className="text-blue-700">{ind.actual} {ind.unit}</strong> ({progress}%)</span>
                       </div>
                       <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
                         <div 
-                          className={`h-full rounded-full ${progress >= 100 ? 'bg-emerald-500' : progress >= 60 ? 'bg-blue-500' : 'bg-amber-500'}`}
+                          className="h-full rounded-full bg-blue-600"
                           style={{ width: `${Math.min(100, progress)}%` }}
                         ></div>
                       </div>
@@ -583,11 +585,13 @@ export default function IndicatorChartsView({
 
       {/* SECTION 2: Grafik Indikator Output */}
       {(levelFilter === 'ALL' || levelFilter === 'Output') && (
-      <div className="bg-white rounded-2xl border border-orange-100 shadow-2xs p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+      <div className="bg-white rounded-2xl border border-purple-200 shadow-2xs p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-purple-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-purple-600" />
+              <div className="w-7 h-7 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center">
+                <TrendingUp className="w-4 h-4" />
+              </div>
               {isId ? 'Grafik Indikator Output (Keluaran Proyek)' : 'Output Indicators Progress (Project Deliverables)'}
             </h2>
             <p className="text-xs text-slate-500">
@@ -614,8 +618,8 @@ export default function IndicatorChartsView({
                       if (active && payload && payload.length) {
                         const data = payload[0].payload;
                         return (
-                          <div className="bg-white text-slate-900 border border-orange-200 p-3 rounded-xl text-xs shadow-xl space-y-1">
-                            <p className="font-bold text-orange-700">{data.code}: {data.fullName}</p>
+                          <div className="bg-white text-slate-900 border border-purple-200 p-3 rounded-xl text-xs shadow-xl space-y-1">
+                            <p className="font-bold text-purple-700">{data.code}: {data.fullName}</p>
                             <p className="text-slate-600">Baseline: <strong className="text-slate-900">{data.baseline} {data.unit}</strong></p>
                             <p className="text-slate-600">Target Output: <strong className="text-purple-700">{data.target} {data.unit}</strong></p>
                             <p className="text-slate-600">{isId ? 'Realisasi:' : 'Actual:'} <strong className="text-emerald-700">{data.actual} {data.unit}</strong></p>
@@ -627,7 +631,7 @@ export default function IndicatorChartsView({
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
-                  <Bar dataKey="target" name={isId ? "Target Output" : "Target Output"} fill="#8b5cf6" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="target" name={isId ? "Target Output" : "Target Output"} fill="#9333ea" radius={[4, 4, 0, 0]} />
                   <Bar dataKey="actual" name={isId ? "Realisasi Aktual" : "Actual"} fill="#06b6d4" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
@@ -638,10 +642,10 @@ export default function IndicatorChartsView({
               {outputIndicators.map(ind => {
                 const progress = ind.target > 0 ? Math.round((ind.actual / ind.target) * 100) : 0;
                 return (
-                  <div key={ind.id} className="p-3.5 rounded-xl border border-orange-100 bg-orange-50/30 flex flex-col justify-between gap-2">
+                  <div key={ind.id} className="p-3.5 rounded-xl border border-purple-200 bg-purple-50/40 flex flex-col justify-between gap-2">
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-bold text-xs text-purple-700 bg-purple-100 px-2 py-0.5 rounded">
+                        <span className="font-bold text-xs text-purple-800 bg-purple-100 border border-purple-200 px-2 py-0.5 rounded">
                           {ind.code}
                         </span>
                         {getStatusBadge(ind.status)}
@@ -652,14 +656,14 @@ export default function IndicatorChartsView({
                       </p>
                     </div>
 
-                    <div className="space-y-1 pt-2 border-t border-orange-100/60">
+                    <div className="space-y-1 pt-2 border-t border-purple-200/60">
                       <div className="flex justify-between text-[11px]">
                         <span className="text-slate-500">Target: <strong>{ind.target} {ind.unit}</strong></span>
-                        <span className="text-slate-700 font-bold">{isId ? 'Aktual:' : 'Actual:'} <strong className="text-purple-600">{ind.actual} {ind.unit}</strong> ({progress}%)</span>
+                        <span className="text-slate-700 font-bold">{isId ? 'Aktual:' : 'Actual:'} <strong className="text-purple-700">{ind.actual} {ind.unit}</strong> ({progress}%)</span>
                       </div>
                       <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
                         <div 
-                          className="h-full rounded-full bg-purple-500"
+                          className="h-full rounded-full bg-purple-600"
                           style={{ width: `${Math.min(100, progress)}%` }}
                         ></div>
                       </div>
@@ -679,11 +683,13 @@ export default function IndicatorChartsView({
 
       {/* SECTION 3: Grafik Indikator Activity */}
       {(levelFilter === 'ALL' || levelFilter === 'Activity') && (
-      <div className="bg-white rounded-2xl border border-orange-100 shadow-2xs p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+      <div className="bg-white rounded-2xl border border-orange-200 shadow-2xs p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-orange-100">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <ActivityIcon className="w-5 h-5 text-orange-600" />
+              <div className="w-7 h-7 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center">
+                <ActivityIcon className="w-4 h-4" />
+              </div>
               {isId ? 'Grafik Indikator Activity (Aktivitas Lapangan)' : 'Activity Indicators Progress (Field Activities)'}
             </h2>
             <p className="text-xs text-slate-500">

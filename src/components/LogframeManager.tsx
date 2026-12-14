@@ -383,11 +383,24 @@ export default function LogframeManager({
       case 'Goal':
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">{formatIndicatorLevel('Goal', language)}</span>;
       case 'Outcome':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">{formatIndicatorLevel('Outcome', language)}</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-300">{formatIndicatorLevel('Outcome', language)}</span>;
       case 'Output':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">{formatIndicatorLevel('Output', language)}</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300">{formatIndicatorLevel('Output', language)}</span>;
       case 'Activity':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-300">{formatIndicatorLevel('Activity', language)}</span>;
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-300">{formatIndicatorLevel('Activity', language)}</span>;
+    }
+  };
+
+  const getLevelCodeColor = (level: IndicatorLevel) => {
+    switch (level) {
+      case 'Goal':
+        return 'text-emerald-700';
+      case 'Outcome':
+        return 'text-blue-700';
+      case 'Output':
+        return 'text-purple-700';
+      case 'Activity':
+        return 'text-orange-700';
     }
   };
 
@@ -709,14 +722,14 @@ export default function LogframeManager({
                 )}
                 <button
                   onClick={handleOpenAddOutcome}
-                  className="px-3.5 py-2 bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
+                  className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
                 >
                   <Plus className="w-4 h-4" />
                   + Outcome
                 </button>
                 <button
                   onClick={() => handleOpenAddOutput()}
-                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
+                  className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
                 >
                   <Plus className="w-4 h-4" />
                   + Output
@@ -802,6 +815,29 @@ export default function LogframeManager({
             {isId ? 'Perlu akselerasi' : 'Needs acceleration'}
           </span>
         </div>
+      </div>
+
+      {/* Color Legend Strip for Logical Framework Levels */}
+      <div className="bg-white rounded-xl px-4 py-2.5 border border-orange-100 shadow-2xs flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600">
+        <span className="font-semibold text-slate-700">
+          {isId ? 'Kode Warna Level Indikator:' : 'Indicator Level Color Guide:'}
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
+          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 shrink-0" />
+          Goal / Impact
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-blue-800">
+          <span className="w-2.5 h-2.5 rounded-sm bg-blue-600 shrink-0" />
+          Outcome
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-purple-800">
+          <span className="w-2.5 h-2.5 rounded-sm bg-purple-600 shrink-0" />
+          Output
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-orange-800">
+          <span className="w-2.5 h-2.5 rounded-sm bg-orange-600 shrink-0" />
+          {isId ? 'Activity (Kegiatan)' : 'Activity'}
+        </span>
       </div>
 
       {/* ========================================================================= */}
@@ -944,7 +980,7 @@ export default function LogframeManager({
                         {/* Kode & Level */}
                         <td className="py-3.5 px-3.5 align-top whitespace-nowrap">
                           <div className="space-y-1">
-                            <span className="font-bold text-slate-900 block font-mono text-xs">
+                            <span className={`font-bold block font-mono text-xs ${getLevelCodeColor(ind.level)}`}>
                               {ind.code}
                             </span>
                             {getLevelBadge(ind.level)}
@@ -1132,19 +1168,19 @@ export default function LogframeManager({
                   {activeProject.goalIndicators.map(ind => {
                     const pct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
                     return (
-                      <div key={ind.id} className="bg-white/95 rounded-xl p-4 border border-orange-200 text-xs text-slate-800 space-y-3 shadow-xs">
+                      <div key={ind.id} className="bg-white/95 rounded-xl p-4 border border-emerald-200 text-xs text-slate-800 space-y-3 shadow-xs">
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <span className="font-bold text-orange-600 font-mono text-xs">{ind.code}</span>
+                            <span className="font-bold text-emerald-700 font-mono text-xs">{ind.code}</span>
                             <h4 className="text-slate-900 font-bold text-xs mt-0.5">{ind.name}</h4>
                           </div>
                           {getStatusBadge(ind.status)}
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 bg-orange-50/60 p-2.5 rounded-lg text-[11px] text-slate-600 border border-orange-100">
+                        <div className="grid grid-cols-3 gap-2 bg-emerald-50/60 p-2.5 rounded-lg text-[11px] text-slate-600 border border-emerald-100">
                           <div>Baseline: <strong className="text-slate-900 block">{ind.baseline} {formatUnit(ind.unit, language)}</strong></div>
                           <div>Target: <strong className="text-slate-900 block">{ind.target} {formatUnit(ind.unit, language)}</strong></div>
-                          <div>{isId ? 'Realisasi:' : 'Actual:'} <strong className="text-orange-600 block">{ind.actual} {formatUnit(ind.unit, language)}</strong></div>
+                          <div>{isId ? 'Realisasi:' : 'Actual:'} <strong className="text-emerald-700 block">{ind.actual} {formatUnit(ind.unit, language)}</strong></div>
                         </div>
 
                         {renderProgressBar(ind.actual, ind.target, pct)}
@@ -1195,13 +1231,13 @@ export default function LogframeManager({
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                <FolderTree className="w-5 h-5 text-orange-600" />
+                <FolderTree className="w-5 h-5 text-blue-600" />
                 {isId ? 'Struktur Outcomes, Outputs & Activities' : 'Outcomes, Outputs & Activities Structure'}
               </h2>
               {isAdmin && (
                 <button
                   onClick={handleOpenAddOutcome}
-                  className="px-3 py-1.5 bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 text-white rounded-xl text-xs font-semibold flex items-center gap-1 transition shadow-xs"
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1 transition shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" /> + {isId ? 'Tambah Outcome' : 'Add Outcome'}
                 </button>
@@ -1214,20 +1250,20 @@ export default function LogframeManager({
               return (
                 <div 
                   key={outcome.id}
-                  className="bg-white rounded-2xl border border-orange-100 shadow-sm overflow-hidden"
+                  className="bg-white rounded-2xl border border-blue-200 shadow-sm overflow-hidden"
                 >
                   {/* Outcome Header Bar */}
-                  <div className="bg-orange-50/50 p-4 sm:p-5 border-b border-orange-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="bg-blue-50/60 p-4 sm:p-5 border-b border-blue-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div 
                       onClick={() => toggleOutcome(outcome.id)}
                       className="flex items-start gap-3 cursor-pointer flex-1"
                     >
-                      <button className="mt-1 text-orange-500 hover:text-orange-700">
+                      <button className="mt-1 text-blue-600 hover:text-blue-800">
                         {isOcExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                       </button>
                       <div className="space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-orange-100 text-orange-800 border border-orange-200">
+                          <span className="px-2 py-0.5 rounded-md text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300">
                             {outcome.code}
                           </span>
                           <h3 className="font-bold text-slate-900 text-sm sm:text-base">
@@ -1246,28 +1282,28 @@ export default function LogframeManager({
                         <>
                           <button
                             onClick={() => handleOpenAddIndicator('Outcome', outcome.id, outcome.title)}
-                            className="px-2.5 py-1.5 bg-white hover:bg-orange-50 text-slate-700 border border-orange-200 rounded-lg text-xs font-medium flex items-center gap-1 shadow-xs transition"
+                            className="px-2.5 py-1.5 bg-white hover:bg-blue-50 text-blue-800 border border-blue-200 rounded-lg text-xs font-medium flex items-center gap-1 shadow-xs transition"
                             title={isId ? "Tambah Indikator untuk Outcome ini" : "Add Indicator for this Outcome"}
                           >
-                            <Plus className="w-3 h-3 text-orange-600" /> + {isId ? 'Indikator' : 'Indicator'}
+                            <Plus className="w-3 h-3 text-blue-600" /> + {isId ? 'Indikator' : 'Indicator'}
                           </button>
                           <button
                             onClick={() => handleOpenAddOutput(outcome.id)}
-                            className="px-2.5 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-xs transition"
+                            className="px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-xs transition"
                             title={isId ? "Tambah Output di bawah Outcome ini" : "Add Output under this Outcome"}
                           >
                             <Plus className="w-3 h-3" /> + Output
                           </button>
                           <button
                             onClick={() => handleOpenEditOutcome(outcome)}
-                            className="p-1.5 text-slate-500 hover:text-orange-700 hover:bg-orange-50 border border-orange-200 rounded-lg transition"
+                            className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 border border-blue-200 rounded-lg transition"
                             title={isId ? "Edit Data Outcome" : "Edit Outcome"}
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => setOutcomeToDelete({ projectId: activeProject.id, outcome })}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-orange-200 rounded-lg transition"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-blue-200 rounded-lg transition"
                             title={isId ? "Hapus Outcome ini" : "Delete Outcome"}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1282,18 +1318,23 @@ export default function LogframeManager({
                     <div className="p-4 sm:p-5 space-y-4">
                       {/* Outcome Level Indicators */}
                       {outcome.indicators && outcome.indicators.length > 0 && (
-                        <div className="bg-orange-50/40 rounded-xl p-4 border border-orange-100 space-y-3">
-                          <span className="text-[11px] font-bold text-orange-900 uppercase tracking-wider block">
-                            {isId ? `Indikator Capaian Tingkat Outcome (${outcome.code}):` : `Outcome-Level Achievement Indicators (${outcome.code}):`}
-                          </span>
+                        <div className="bg-blue-50/70 rounded-xl p-4 border border-blue-200 space-y-3">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                              Outcome
+                            </span>
+                            <span className="text-[11px] font-bold text-blue-900 uppercase tracking-wider">
+                              {isId ? `Indikator Capaian Tingkat Outcome (${outcome.code}):` : `Outcome-Level Achievement Indicators (${outcome.code}):`}
+                            </span>
+                          </div>
                           <div className="space-y-2.5">
                             {outcome.indicators.map(ind => {
                               const pct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
                               return (
-                                <div key={ind.id} className="bg-white p-3.5 rounded-xl border border-orange-200/80 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
+                                <div key={ind.id} className="bg-white p-3.5 rounded-xl border border-blue-200 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-xs">
                                   <div className="flex-1 space-y-1">
                                     <div className="flex items-center gap-2 flex-wrap">
-                                      <span className="font-bold text-orange-700 font-mono text-xs">{ind.code}</span>
+                                      <span className="font-bold text-blue-700 font-mono text-xs">{ind.code}</span>
                                       {getStatusBadge(ind.status)}
                                       <span className="text-[10px] text-slate-400">{isId ? 'Frekuensi' : 'Freq'}: {formatReportingFrequency(ind.frequency, language)}</span>
                                       {ind.movDocuments && ind.movDocuments.length > 0 && (
@@ -1311,7 +1352,7 @@ export default function LogframeManager({
                                     <div className="flex-1">
                                       {renderProgressBar(ind.actual, ind.target, pct)}
                                       <div className="text-[10px] text-slate-500 mt-1">
-                                        {isId ? 'Aktual' : 'Actual'}: <strong className="text-orange-700">{ind.actual}</strong> / Target: <strong>{ind.target} {formatUnit(ind.unit, language)}</strong>
+                                        {isId ? 'Aktual' : 'Actual'}: <strong className="text-blue-700">{ind.actual}</strong> / Target: <strong>{ind.target} {formatUnit(ind.unit, language)}</strong>
                                       </div>
                                     </div>
 
@@ -1319,13 +1360,13 @@ export default function LogframeManager({
                                       <div className="flex items-center gap-1">
                                         <button
                                           onClick={() => setEditingIndicatorProgress({ projectId: activeProject.id, indicator: ind })}
-                                          className="px-2.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                                          className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
                                         >
                                           <Edit3 className="w-3 h-3" /> Update
                                         </button>
                                         <button
                                           onClick={() => handleOpenEditIndicatorDetails(activeProject.id, ind)}
-                                          className="p-1 text-slate-400 hover:text-orange-600 rounded"
+                                          className="p-1 text-slate-400 hover:text-blue-700 rounded"
                                           title={isId ? "Edit" : "Edit"}
                                         >
                                           <Edit3 className="w-3 h-3" />
@@ -1348,32 +1389,32 @@ export default function LogframeManager({
                       )}
 
                       {/* Nested Outputs Section */}
-                      <div className="space-y-3 pl-2 sm:pl-4 border-l-2 border-orange-200">
+                      <div className="space-y-3 pl-2 sm:pl-5">
                         {outcome.outputs && outcome.outputs.length > 0 ? (
                           outcome.outputs.map(output => {
                             const isOpExpanded = expandedOutputs[output.id] !== false;
 
                             return (
-                              <div key={output.id} className="bg-slate-50/80 rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                              <div key={output.id} className="bg-purple-50/40 rounded-2xl border border-purple-200 p-4 space-y-3 shadow-2xs">
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                   <div 
                                     onClick={() => toggleOutput(output.id)}
                                     className="flex items-start gap-2.5 cursor-pointer flex-1"
                                   >
-                                    <button className="mt-0.5 text-slate-400 hover:text-slate-700">
+                                    <button className="mt-0.5 text-purple-500 hover:text-purple-800">
                                       {isOpExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                                     </button>
                                     <div>
                                       <div className="flex flex-wrap items-center gap-2">
-                                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-200">
+                                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-300">
                                           {output.code}
                                         </span>
                                         <h4 className="font-bold text-slate-900 text-xs sm:text-sm">
                                           {output.title}
                                         </h4>
                                         {output.targetDate && (
-                                          <span className="text-[10px] text-slate-500 bg-white px-1.5 py-0.5 rounded border border-slate-200 flex items-center gap-1">
-                                            <Calendar className="w-2.5 h-2.5 text-slate-400" />
+                                          <span className="text-[10px] text-slate-500 bg-white px-1.5 py-0.5 rounded border border-purple-200 flex items-center gap-1">
+                                            <Calendar className="w-2.5 h-2.5 text-purple-500" />
                                             Target: {output.targetDate}
                                           </span>
                                         )}
@@ -1388,7 +1429,7 @@ export default function LogframeManager({
                                     <div className="flex items-center gap-1.5 self-end sm:self-auto flex-wrap">
                                       <button
                                         onClick={() => handleOpenAddIndicator('Output', output.id, output.title)}
-                                        className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-medium shadow-2xs"
+                                        className="px-2.5 py-1 bg-white hover:bg-purple-50 text-purple-800 border border-purple-200 rounded-lg text-xs font-medium shadow-2xs transition"
                                         title={isId ? "Tambah Indikator Output" : "Add Output Indicator"}
                                       >
                                         + {isId ? 'Indikator' : 'Indicator'}
@@ -1417,14 +1458,14 @@ export default function LogframeManager({
                                             });
                                           }
                                         }}
-                                        className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-2xs"
+                                        className="px-2.5 py-1 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold shadow-2xs transition"
                                         title={isId ? "Tambah Kegiatan di bawah Output ini" : "Add Activity under this Output"}
                                       >
                                         + {isId ? 'Kegiatan' : 'Activity'}
                                       </button>
                                       <button
                                         onClick={() => handleOpenEditOutput(outcome.id, output)}
-                                        className="p-1 text-slate-500 hover:text-amber-700 hover:bg-amber-50 rounded"
+                                        className="p-1 text-slate-500 hover:text-purple-700 hover:bg-purple-50 rounded"
                                         title={isId ? "Edit Output" : "Edit Output"}
                                       >
                                         <Edit3 className="w-3.5 h-3.5" />
@@ -1444,87 +1485,184 @@ export default function LogframeManager({
                                   <div className="space-y-3 pt-1">
                                     {/* Output Indicators */}
                                     {output.indicators && output.indicators.length > 0 && (
-                                      <div className="space-y-2">
-                                        {output.indicators.map(ind => {
-                                          const pct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
-                                          return (
-                                            <div key={ind.id} className="bg-white p-3 rounded-xl border border-slate-200 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
-                                              <div className="flex-1 space-y-0.5">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                  <span className="font-bold text-amber-900 font-mono text-xs">{ind.code}</span>
-                                                  <span className="font-bold text-slate-800">{ind.name}</span>
-                                                  {getStatusBadge(ind.status)}
-                                                  {ind.movDocuments && ind.movDocuments.length > 0 && (
-                                                    <span className="text-emerald-700 font-semibold flex items-center gap-0.5 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 text-[10px]">
-                                                      <Paperclip className="w-2.5 h-2.5" />
-                                                      {ind.movDocuments.length} MoV
-                                                    </span>
+                                      <div className="bg-purple-50/70 rounded-xl p-3.5 border border-purple-200 space-y-2.5">
+                                        <div className="flex items-center gap-2">
+                                          <span className="px-2 py-0.5 rounded bg-purple-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                                            Output
+                                          </span>
+                                          <span className="text-[11px] font-bold text-purple-900 uppercase tracking-wider">
+                                            {isId ? `Indikator Capaian Tingkat Output (${output.code}):` : `Output-Level Achievement Indicators (${output.code}):`}
+                                          </span>
+                                        </div>
+                                        <div className="space-y-2">
+                                          {output.indicators.map(ind => {
+                                            const pct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
+                                            return (
+                                              <div key={ind.id} className="bg-white p-3 rounded-xl border border-purple-200 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
+                                                <div className="flex-1 space-y-1">
+                                                  <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="font-bold text-purple-700 font-mono text-xs">{ind.code}</span>
+                                                    {getStatusBadge(ind.status)}
+                                                    <span className="text-[10px] text-slate-400">{isId ? 'Frekuensi' : 'Freq'}: {formatReportingFrequency(ind.frequency, language)}</span>
+                                                    {ind.movDocuments && ind.movDocuments.length > 0 && (
+                                                      <span className="text-emerald-700 font-semibold flex items-center gap-0.5 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 text-[10px]">
+                                                        <Paperclip className="w-2.5 h-2.5" />
+                                                        {ind.movDocuments.length} MoV
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                  <p className="font-bold text-slate-900 text-xs">{ind.name}</p>
+                                                  <p className="text-[11px] text-slate-500">{isId ? 'Bukti' : 'Evidence'}: {ind.meansOfVerification}</p>
+                                                </div>
+
+                                                <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-[240px]">
+                                                  <div className="flex-1">
+                                                    {renderProgressBar(ind.actual, ind.target, pct)}
+                                                    <div className="text-[10px] text-slate-500 mt-1">
+                                                      {isId ? 'Aktual' : 'Actual'}: <strong className="text-purple-700">{ind.actual}</strong> / Target: <strong>{ind.target} {formatUnit(ind.unit, language)}</strong>
+                                                    </div>
+                                                  </div>
+                                                  {isAdmin && (
+                                                    <div className="flex items-center gap-1">
+                                                      <button
+                                                        onClick={() => setEditingIndicatorProgress({ projectId: activeProject.id, indicator: ind })}
+                                                        className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                                                        title={isId ? "Catat Capaian & MoV" : "Record Progress & MoV"}
+                                                      >
+                                                        <Edit3 className="w-3 h-3" /> Update
+                                                      </button>
+                                                      <button
+                                                        onClick={() => handleOpenEditIndicatorDetails(activeProject.id, ind)}
+                                                        className="p-1 text-slate-400 hover:text-purple-700 rounded"
+                                                        title={isId ? "Edit Indikator" : "Edit Indicator"}
+                                                      >
+                                                        <Edit3 className="w-3 h-3" />
+                                                      </button>
+                                                      <button
+                                                        onClick={() => setIndicatorToDelete({ projectId: activeProject.id, indicator: ind })}
+                                                        className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                                        title={isId ? "Hapus Indikator" : "Delete Indicator"}
+                                                      >
+                                                        <Trash2 className="w-3 h-3" />
+                                                      </button>
+                                                    </div>
                                                   )}
                                                 </div>
-                                                <p className="text-[11px] text-slate-500">{isId ? 'Bukti' : 'Evidence'}: {ind.meansOfVerification}</p>
                                               </div>
-
-                                              <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-[220px]">
-                                                <div className="flex-1">
-                                                  {renderProgressBar(ind.actual, ind.target, pct)}
-                                                  <div className="text-[10px] text-slate-500 mt-1">
-                                                    {isId ? 'Aktual' : 'Actual'}: <strong className="text-amber-700">{ind.actual}</strong> / Target: <strong>{ind.target} {formatUnit(ind.unit, language)}</strong>
-                                                  </div>
-                                                </div>
-                                                {isAdmin && (
-                                                  <div className="flex items-center gap-1">
-                                                    <button
-                                                      onClick={() => setEditingIndicatorProgress({ projectId: activeProject.id, indicator: ind })}
-                                                      className="p-1.5 bg-slate-50 hover:bg-slate-100 text-blue-700 rounded-lg"
-                                                      title={isId ? "Catat Capaian & MoV" : "Record Progress & MoV"}
-                                                    >
-                                                      <Edit3 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <button
-                                                      onClick={() => handleOpenEditIndicatorDetails(activeProject.id, ind)}
-                                                      className="p-1.5 text-slate-400 hover:text-slate-700 rounded"
-                                                      title={isId ? "Edit Indikator" : "Edit Indicator"}
-                                                    >
-                                                      <Edit3 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <button
-                                                      onClick={() => setIndicatorToDelete({ projectId: activeProject.id, indicator: ind })}
-                                                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
-                                                      title={isId ? "Hapus Indikator" : "Delete Indicator"}
-                                                    >
-                                                      <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  </div>
-                                                )}
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
+                                            );
+                                          })}
+                                        </div>
                                       </div>
                                     )}
 
                                     {/* Activities in this output */}
-                                    <div className="space-y-1.5 pl-3 border-l-2 border-amber-300 pt-1">
-                                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                                        {isId ? `Daftar Aktivitas / Kegiatan Lapangan (${output.activities?.length || 0}):` : `Field Activities List (${output.activities?.length || 0}):`}
-                                      </span>
+                                    <div className="bg-orange-50/40 rounded-xl p-3.5 border border-orange-200 space-y-2.5">
+                                      <div className="flex items-center gap-2">
+                                        <span className="px-2 py-0.5 rounded bg-orange-600 text-white text-[10px] font-bold uppercase tracking-wide">
+                                          {isId ? 'Activity' : 'Activity'}
+                                        </span>
+                                        <span className="text-[11px] font-bold text-orange-900 uppercase tracking-wider">
+                                          {isId ? `Aktivitas & Indikator Tingkat Activity (${output.activities?.length || 0}):` : `Field Activities & Activity Indicators (${output.activities?.length || 0}):`}
+                                        </span>
+                                      </div>
                                       {output.activities && output.activities.length > 0 ? (
-                                        output.activities.map(act => (
-                                          <div key={act.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between shadow-2xs">
-                                            <div>
-                                              <span className="font-bold text-emerald-700 mr-2 font-mono text-xs">{act.code}</span>
-                                              <span className="text-slate-800 font-semibold">{act.title}</span>
-                                              <span className="text-[10px] text-slate-400 block mt-0.5">
-                                                PIC: {act.leadPerson} • {act.location} • Status: {act.status}
-                                              </span>
+                                        <div className="space-y-2.5">
+                                          {output.activities.map(act => (
+                                            <div key={act.id} className="bg-white p-3 rounded-xl border border-orange-200 text-xs space-y-2.5 shadow-2xs">
+                                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                                <div>
+                                                  <span className="font-bold text-orange-700 mr-2 font-mono text-xs">{act.code}</span>
+                                                  <span className="text-slate-900 font-semibold">{act.title}</span>
+                                                  <span className="text-[10px] text-slate-500 block mt-0.5">
+                                                    PIC: {act.leadPerson} • {act.location} • Status: {act.status}
+                                                  </span>
+                                                </div>
+                                                <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                                                  {isAdmin && (
+                                                    <button
+                                                      onClick={() => handleOpenAddIndicator('Activity', act.id, `${act.code} - ${act.title}`)}
+                                                      className="px-2 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-[11px] font-semibold transition"
+                                                      title={isId ? "Tambah Indikator Activity" : "Add Activity Indicator"}
+                                                    >
+                                                      + {isId ? 'Indikator' : 'Indicator'}
+                                                    </button>
+                                                  )}
+                                                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-orange-50 text-orange-800 border border-orange-200">
+                                                    Rp {(act.budgetAllocated / 1000000).toFixed(0)} {isId ? 'Jt' : 'M'}
+                                                  </span>
+                                                </div>
+                                              </div>
+
+                                              {/* Activity Level Indicators */}
+                                              {act.indicators && act.indicators.length > 0 && (
+                                                <div className="bg-orange-50/70 rounded-lg p-3 border border-orange-200 space-y-2">
+                                                  <span className="text-[10px] font-bold text-orange-900 uppercase tracking-wider block">
+                                                    {isId ? `Indikator Capaian Tingkat Activity (${act.code}):` : `Activity-Level Indicators (${act.code}):`}
+                                                  </span>
+                                                  <div className="space-y-2">
+                                                    {act.indicators.map(ind => {
+                                                      const actPct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
+                                                      return (
+                                                        <div key={ind.id} className="bg-white p-2.5 rounded-lg border border-orange-200 text-xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                                                          <div className="flex-1 space-y-1">
+                                                            <div className="flex items-center gap-2 flex-wrap">
+                                                              <span className="font-bold text-orange-700 font-mono text-xs">{ind.code}</span>
+                                                              {getStatusBadge(ind.status)}
+                                                              {ind.movDocuments && ind.movDocuments.length > 0 && (
+                                                                <span className="text-emerald-700 font-semibold flex items-center gap-0.5 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 text-[10px]">
+                                                                  <Paperclip className="w-2.5 h-2.5" />
+                                                                  {ind.movDocuments.length} MoV
+                                                                </span>
+                                                              )}
+                                                            </div>
+                                                            <p className="font-bold text-slate-900 text-xs">{ind.name}</p>
+                                                            <p className="text-[11px] text-slate-500">{isId ? 'Bukti' : 'Evidence'}: {ind.meansOfVerification}</p>
+                                                          </div>
+
+                                                          <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-[230px]">
+                                                            <div className="flex-1">
+                                                              {renderProgressBar(ind.actual, ind.target, actPct)}
+                                                              <div className="text-[10px] text-slate-500 mt-1">
+                                                                {isId ? 'Aktual' : 'Actual'}: <strong className="text-orange-700">{ind.actual}</strong> / Target: <strong>{ind.target} {formatUnit(ind.unit, language)}</strong>
+                                                              </div>
+                                                            </div>
+                                                            {isAdmin && (
+                                                              <div className="flex items-center gap-1">
+                                                                <button
+                                                                  onClick={() => setEditingIndicatorProgress({ projectId: activeProject.id, indicator: ind })}
+                                                                  className="px-2.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                                                                  title={isId ? "Catat Capaian & MoV" : "Record Progress & MoV"}
+                                                                >
+                                                                  <Edit3 className="w-3 h-3" /> Update
+                                                                </button>
+                                                                <button
+                                                                  onClick={() => handleOpenEditIndicatorDetails(activeProject.id, ind)}
+                                                                  className="p-1 text-slate-400 hover:text-orange-700 rounded"
+                                                                  title={isId ? "Edit Indikator" : "Edit Indicator"}
+                                                                >
+                                                                  <Edit3 className="w-3 h-3" />
+                                                                </button>
+                                                                <button
+                                                                  onClick={() => setIndicatorToDelete({ projectId: activeProject.id, indicator: ind })}
+                                                                  className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                                                  title={isId ? "Hapus Indikator" : "Delete Indicator"}
+                                                                >
+                                                                  <Trash2 className="w-3 h-3" />
+                                                                </button>
+                                                              </div>
+                                                            )}
+                                                          </div>
+                                                        </div>
+                                                      );
+                                                    })}
+                                                  </div>
+                                                </div>
+                                              )}
                                             </div>
-                                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
-                                              Rp {(act.budgetAllocated / 1000000).toFixed(0)} {isId ? 'Jt' : 'M'}
-                                            </span>
-                                          </div>
-                                        ))
+                                          ))}
+                                        </div>
                                       ) : (
-                                        <p className="text-[11px] text-slate-400 italic">{isId ? 'Belum ada kegiatan yang terdaftar di bawah output ini.' : 'No activities registered under this output yet.'}</p>
+                                        <p className="text-[11px] text-slate-500 italic">{isId ? 'Belum ada kegiatan yang terdaftar di bawah output ini.' : 'No activities registered under this output yet.'}</p>
                                       )}
                                     </div>
                                   </div>

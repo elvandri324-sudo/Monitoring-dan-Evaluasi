@@ -298,13 +298,13 @@ export default function DashboardOverview({
         {/* Card 3: Indikator Output */}
         <div 
           onClick={() => onNavigate('indicators')}
-          className="bg-white rounded-2xl p-6 border border-orange-100 shadow-xs hover:shadow-md hover:border-orange-200 transition cursor-pointer flex flex-col justify-between"
+          className="bg-white rounded-2xl p-6 border border-purple-200 shadow-xs hover:shadow-md hover:border-purple-300 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-start justify-between">
             <span className="text-sm font-semibold text-slate-600 leading-snug">
               {isId ? 'Indikator' : 'Output'}<br />{isId ? 'Output' : 'Indicators'}
             </span>
-            <div className="w-12 h-12 rounded-2xl bg-orange-50 text-orange-600 flex items-center justify-center flex-shrink-0 border border-orange-100">
+            <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0 border border-purple-200">
               <TrendingUp className="w-6 h-6" />
             </div>
           </div>
@@ -318,13 +318,13 @@ export default function DashboardOverview({
         {/* Card 4: Indikator Outcome */}
         <div 
           onClick={() => onNavigate('indicators')}
-          className="bg-white rounded-2xl p-6 border border-orange-100 shadow-xs hover:shadow-md hover:border-orange-200 transition cursor-pointer flex flex-col justify-between"
+          className="bg-white rounded-2xl p-6 border border-blue-200 shadow-xs hover:shadow-md hover:border-blue-300 transition cursor-pointer flex flex-col justify-between"
         >
           <div className="flex items-start justify-between">
             <span className="text-sm font-semibold text-slate-600 leading-snug">
               {isId ? 'Indikator' : 'Outcome'}<br />{isId ? 'Outcome' : 'Indicators'}
             </span>
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0 border border-amber-100">
+            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 border border-blue-200">
               <Target className="w-6 h-6" />
             </div>
           </div>
@@ -466,11 +466,11 @@ export default function DashboardOverview({
         </div>
 
         {/* Outcome Indicators Chart */}
-        <div className="bg-white rounded-2xl border border-orange-100 p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-2xl border border-blue-200 p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <Target className="w-4 h-4 text-amber-600" />
+                <Target className="w-4 h-4 text-blue-600" />
                 {isId ? 'Capaian Outcome' : 'Outcome Progress'}
               </h3>
               <p className="text-xs text-slate-500">
@@ -479,7 +479,7 @@ export default function DashboardOverview({
             </div>
             <button
               onClick={() => onNavigate('indicators')}
-              className="text-xs font-semibold text-orange-600 hover:text-orange-700 flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               {isId ? 'Lihat Semua' : 'View All'} <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -488,7 +488,7 @@ export default function DashboardOverview({
           <div className="h-64 w-full pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={outcomeData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#fff7ed" />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eff6ff" />
                 <XAxis dataKey="code" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
                 <Tooltip 
@@ -496,8 +496,8 @@ export default function DashboardOverview({
                     if (active && payload && payload.length) {
                       const data = payload[0].payload;
                       return (
-                        <div className="bg-white text-slate-900 border border-orange-200 p-2.5 rounded-xl text-xs shadow-xl space-y-0.5">
-                          <p className="font-bold text-orange-700">{data.code}: {data.name}</p>
+                        <div className="bg-white text-slate-900 border border-blue-200 p-2.5 rounded-xl text-xs shadow-xl space-y-0.5">
+                          <p className="font-bold text-blue-700">{data.code}: {data.name}</p>
                           <p>{isId ? 'Target' : 'Target'}: <strong>{data.target} {formatUnit(data.unit, language)}</strong></p>
                           <p>{isId ? 'Aktual' : 'Actual'}: <strong className="text-emerald-600">{data.actual} {formatUnit(data.unit, language)}</strong></p>
                         </div>
@@ -507,7 +507,7 @@ export default function DashboardOverview({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="target" name={isId ? 'Target' : 'Target'} fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="target" name={isId ? 'Target' : 'Target'} fill="#2563eb" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="actual" name={isId ? 'Realisasi' : 'Actual'} fill="#10b981" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -515,11 +515,11 @@ export default function DashboardOverview({
         </div>
 
         {/* Output Indicators Chart */}
-        <div className="bg-white rounded-2xl border border-orange-100 p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-2xl border border-purple-200 p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-orange-600" />
+                <TrendingUp className="w-4 h-4 text-purple-600" />
                 {isId ? 'Capaian Output' : 'Output Progress'}
               </h3>
               <p className="text-xs text-slate-500">
@@ -528,7 +528,7 @@ export default function DashboardOverview({
             </div>
             <button
               onClick={() => onNavigate('indicators')}
-              className="text-xs font-semibold text-orange-600 hover:text-orange-700 flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="text-xs font-semibold text-purple-600 hover:text-purple-700 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               {isId ? 'Lihat Semua' : 'View All'} <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -537,7 +537,7 @@ export default function DashboardOverview({
           <div className="h-64 w-full pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={outputData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#fff7ed" />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#faf5ff" />
                 <XAxis dataKey="code" tick={{ fontSize: 11, fill: '#64748b' }} />
                 <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
                 <Tooltip 
@@ -545,8 +545,8 @@ export default function DashboardOverview({
                     if (active && payload && payload.length) {
                       const data = payload[0].payload;
                       return (
-                        <div className="bg-white text-slate-900 border border-orange-200 p-2.5 rounded-xl text-xs shadow-xl space-y-0.5">
-                          <p className="font-bold text-orange-700">{data.code}: {data.name}</p>
+                        <div className="bg-white text-slate-900 border border-purple-200 p-2.5 rounded-xl text-xs shadow-xl space-y-0.5">
+                          <p className="font-bold text-purple-700">{data.code}: {data.name}</p>
                           <p>{isId ? 'Target' : 'Target'}: <strong>{data.target} {formatUnit(data.unit, language)}</strong></p>
                           <p>{isId ? 'Aktual' : 'Actual'}: <strong className="text-emerald-600">{data.actual} {formatUnit(data.unit, language)}</strong></p>
                         </div>
@@ -556,7 +556,7 @@ export default function DashboardOverview({
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Bar dataKey="target" name={isId ? 'Target' : 'Target'} fill="#ea580c" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="target" name={isId ? 'Target' : 'Target'} fill="#9333ea" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="actual" name={isId ? 'Realisasi' : 'Actual'} fill="#10b981" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
