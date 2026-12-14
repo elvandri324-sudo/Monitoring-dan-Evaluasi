@@ -27,6 +27,7 @@ import type {
   ReportItem,
   StoryOfChange,
   UserAccount,
+  UserSession,
 } from '../types';
 import { INITIAL_ATTENDANCES, INITIAL_BENEFICIARIES, INITIAL_PROJECTS } from '../data/initialData';
 import { INITIAL_ACCOMPANIED_GROUPS } from '../data/groupData';
@@ -67,17 +68,7 @@ export interface WorkspaceData {
   errorReports: ErrorReport[];
 }
 
-export interface PublicPortalData {
-  projects: Project[];
-  beneficiaries: Beneficiary[];
-  attendances: ActivityAttendance[];
-  knowledgeProducts: KnowledgeProduct[];
-  storiesOfChange: StoryOfChange[];
-  mediaCoverages: MediaCoverage[];
-  learnings: ProjectLearning[];
-}
-
-const ADMIN_EMAIL = 'elvandri324@gmail.com';
+export const ADMIN_EMAIL = 'elvandri324@gmail.com';
 const VALID_PROJECT_STATUSES = new Set(['Aktif', 'Selesai', 'Perencanaan', 'Masa Perpanjangan']);
 
 interface KnownDocMeta {
@@ -591,181 +582,66 @@ export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
 
-function sanitizePublicSnapshotPayload(data: PublicPortalData) {
-  const safeProjects = (data.projects || []).slice(0, 50).map((p) =>
-    stripUndefinedDeep({
-      ...p,
-      goalIndicators: sanitizeIndicatorsForCloud(p.goalIndicators, true),
-      outcomes: (p.outcomes || []).map((oc) => ({
-        ...oc,
-        indicators: sanitizeIndicatorsForCloud(oc.indicators, true),
-        outputs: (oc.outputs || []).map((op) => ({
-          ...op,
-          indicators: sanitizeIndicatorsForCloud(op.indicators, true),
-          activities: (op.activities || []).map((act) => ({
-            ...act,
-            indicators: sanitizeIndicatorsForCloud(act.indicators, true),
-          })),
-        })),
-      })),
-      teamMembers: (p.teamMembers || []).map((tm) => ({
-        id: tm.id,
-        name: tm.name,
-        role: tm.role,
-        email: '',
-        phone: '',
-        ...(tm.assignedOutcomes ? { assignedOutcomes: tm.assignedOutcomes } : {}),
-      })),
-    })
-  );
+export function resolveUserSessionFromFirebase(
+  user: User,
+  appUsers: UserAccount[]
+): { session: UserSession; disabledStatus?: string } {
+  const emailLower = (user.email || '').trim().toLowerCase();
+  const isPrimaryAdmin = emailLower === ADMIN_EMAIL;
 
-  const safeBeneficiaries = (data.beneficiaries || []).slice(0, 2000).map((b) =>
-    stripUndefinedDeep({
-      id: b.id,
-      nikOrIdentifier: '-',
-      fullName: 'Anonim',
-      gender: b.gender,
-      birthYear: b.birthYear,
-      age: b.age,
-      ageGroup: b.ageGroup,
-      hasDisability: b.hasDisability,
-      ...(b.disabilityType ? { disabilityType: b.disabilityType } : {}),
-      ...(b.disabilityDifficultyLevel ? { disabilityDifficultyLevel: b.disabilityDifficultyLevel } : {}),
-      iplcStatus: b.iplcStatus,
-      ...(b.customIplcCommunityName ? { customIplcCommunityName: b.customIplcCommunityName } : {}),
-      ...(b.targetGroup ? { targetGroup: b.targetGroup } : {}),
-      ...(b.beneficiaryLevel ? { beneficiaryLevel: b.beneficiaryLevel } : {}),
-      ...(b.levelName ? { levelName: b.levelName } : {}),
-      ...(b.institutionOrAgency ? { institutionOrAgency: b.institutionOrAgency } : {}),
-      province: b.province,
-      regency: b.regency,
-      ...(b.district ? { district: b.district } : {}),
-      village: b.village,
-      ...(b.registeredProjectId ? { registeredProjectId: b.registeredProjectId } : {}),
-      createdAt: b.createdAt || '',
-    })
-  );
+  const matchedUser =
+    appUsers.find((u) => u.email.trim().toLowerCase() === emailLower) ||
+    (isPrimaryAdmin
+      ? appUsers.find((u) => u.role === 'Super Admin')
+      : undefined);
 
-  const safeAttendances = (data.attendances || []).slice(0, 5000).map((a) => ({
-    id: a.id,
-    activityId: a.activityId,
-    projectId: a.projectId,
-    beneficiaryId: a.beneficiaryId,
-    attendanceDate: a.attendanceDate,
-    attendanceStatus: a.attendanceStatus,
-  }));
-
-  const safeProducts = (data.knowledgeProducts || []).slice(0, 300).map((k) => {
-    const clone = stripUndefinedDeep({ ...k });
-    if (clone.coverImageUrl && clone.coverImageUrl.startsWith('data:') && clone.coverImageUrl.length > 32000) {
-      delete clone.coverImageUrl;
-    }
-    return clone;
-  });
-
-  const safeStories = (data.storiesOfChange || []).slice(0, 300).map((s) => {
-    const clone = stripUndefinedDeep({ ...s });
-    if (clone.photoUrl && clone.photoUrl.startsWith('data:') && clone.photoUrl.length > 32000) {
-      delete clone.photoUrl;
-    }
-    return clone;
-  });
-
-  const safeMedia = (data.mediaCoverages || []).slice(0, 300).map((m) => stripUndefinedDeep({ ...m }));
-  const safeLearnings = (data.learnings || []).slice(0, 300).map((l) => stripUndefinedDeep({ ...l }));
-
-  return {
-    projects: safeProjects,
-    beneficiaries: safeBeneficiaries,
-    attendances: safeAttendances,
-    knowledgeProducts: safeProducts,
-    storiesOfChange: safeStories,
-    mediaCoverages: safeMedia,
-    learnings: safeLearnings,
-  };
-}
-
-export async function publishPublicSnapshot(data: PublicPortalData): Promise<void> {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
-
-  const docPath = 'publicPortal/snapshot';
-  const ref = doc(db, 'publicPortal', 'snapshot');
-  const sanitized = sanitizePublicSnapshotPayload(data);
-
-  try {
-    let existingMeta = knownDocMetaMap.get(docPath);
-    if (!existingMeta) {
-      const snap = await getDoc(ref);
-      if (snap.exists()) {
-        const d = snap.data() as Record<string, unknown>;
-        if (typeof d.ownerUid === 'string' && d.createdAt instanceof Timestamp) {
-          existingMeta = { ownerUid: d.ownerUid, createdAt: d.createdAt };
-          knownDocMetaMap.set(docPath, existingMeta);
-        }
-      }
-    }
-
-    const payload = {
-      id: 'snapshot',
-      ownerUid: existingMeta ? existingMeta.ownerUid : user.uid,
-      createdAt: existingMeta ? existingMeta.createdAt : serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      ...sanitized,
+  if (matchedUser && !isPrimaryAdmin && (matchedUser.status === 'Nonaktif' || matchedUser.status === 'Terkunci')) {
+    return {
+      session: {
+        id: matchedUser.id,
+        username: matchedUser.username,
+        name: matchedUser.fullName,
+        email: matchedUser.email,
+        role: matchedUser.role,
+        assignedProjectIds: matchedUser.assignedProjectIds?.length ? matchedUser.assignedProjectIds : ['all'],
+        avatarUrl: matchedUser.avatarUrl || user.photoURL || undefined,
+        isLoggedIn: false,
+      },
+      disabledStatus: matchedUser.status,
     };
-
-    if (JSON.stringify(payload).length > 900000) {
-      payload.knowledgeProducts = payload.knowledgeProducts.map((k) => {
-        const { coverImageUrl: _c, ...rest } = k;
-        return rest;
-      });
-      payload.storiesOfChange = payload.storiesOfChange.map((s) => {
-        const { photoUrl: _p, ...rest } = s;
-        return rest;
-      });
-    }
-
-    await setDoc(ref, payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
-}
 
-export function subscribePublicPortalSnapshot(
-  onData: (data: PublicPortalData | null, exists: boolean) => void
-): () => void {
-  const ref = doc(db, 'publicPortal', 'snapshot');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onData(null, false);
-        return;
-      }
-      const d = snap.data() as Record<string, unknown>;
-      if (typeof d.ownerUid === 'string' && d.createdAt instanceof Timestamp) {
-        knownDocMetaMap.set('publicPortal/snapshot', {
-          ownerUid: d.ownerUid,
-          createdAt: d.createdAt,
-        });
-      }
-      onData(
-        {
-          projects: (d.projects as Project[]) || [],
-          beneficiaries: (d.beneficiaries as Beneficiary[]) || [],
-          attendances: (d.attendances as ActivityAttendance[]) || [],
-          knowledgeProducts: (d.knowledgeProducts as KnowledgeProduct[]) || [],
-          storiesOfChange: (d.storiesOfChange as StoryOfChange[]) || [],
-          mediaCoverages: (d.mediaCoverages as MediaCoverage[]) || [],
-          learnings: (d.learnings as ProjectLearning[]) || [],
-        },
-        true
-      );
+  if (matchedUser) {
+    return {
+      session: {
+        id: matchedUser.id,
+        username: matchedUser.username,
+        name: matchedUser.fullName,
+        email: user.email || matchedUser.email,
+        role: isPrimaryAdmin ? 'Super Admin' : matchedUser.role,
+        assignedProjectIds:
+          isPrimaryAdmin || !matchedUser.assignedProjectIds?.length
+            ? ['all']
+            : matchedUser.assignedProjectIds,
+        avatarUrl: matchedUser.avatarUrl || user.photoURL || undefined,
+        isLoggedIn: true,
+      },
+    };
+  }
+
+  const fallbackUsername = emailLower ? emailLower.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'user' : 'user';
+  return {
+    session: {
+      id: user.uid,
+      username: fallbackUsername,
+      name: user.displayName || user.email || 'Administrator M&E',
+      email: user.email || '',
+      role: isPrimaryAdmin ? 'Super Admin' : 'Admin',
+      assignedProjectIds: ['all'],
+      avatarUrl: user.photoURL || undefined,
+      isLoggedIn: true,
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, 'publicPortal/snapshot');
-    }
-  );
+  };
 }
 
 function buildCollectionQuery(colName: CollectionName, user: User) {
@@ -787,38 +663,17 @@ export async function ensureWorkspaceSeeded(user: User): Promise<void> {
   }
 
   const run = (async () => {
-    const metaId = 'default';
+    const isTokenAdmin = user.email?.toLowerCase() === ADMIN_EMAIL;
+    const metaId = isTokenAdmin ? 'default' : sanitizeFirestoreId(user.uid);
     const metaRef = doc(db, 'workspaceMeta', metaId);
     try {
       const metaSnap = await getDoc(metaRef);
       if (metaSnap.exists() && metaSnap.data()?.seeded === true) {
-        // If public snapshot is missing while workspace already exists, publish it from Firestore
-        const publicSnap = await getDoc(doc(db, 'publicPortal', 'snapshot'));
-        if (!publicSnap.exists()) {
-          const [pSnap, bSnap, aSnap, kSnap, sSnap, mSnap, lSnap] = await Promise.all([
-            getDocs(buildCollectionQuery('projects', user)),
-            getDocs(buildCollectionQuery('beneficiaries', user)),
-            getDocs(buildCollectionQuery('attendances', user)),
-            getDocs(buildCollectionQuery('knowledgeProducts', user)),
-            getDocs(buildCollectionQuery('storiesOfChange', user)),
-            getDocs(buildCollectionQuery('mediaCoverages', user)),
-            getDocs(buildCollectionQuery('learnings', user)),
-          ]);
-          await publishPublicSnapshot({
-            projects: pSnap.docs.map((d) => mapFromFirestoreDoc<Project>('projects', d.id, d.data())),
-            beneficiaries: bSnap.docs.map((d) => mapFromFirestoreDoc<Beneficiary>('beneficiaries', d.id, d.data())),
-            attendances: aSnap.docs.map((d) => mapFromFirestoreDoc<ActivityAttendance>('attendances', d.id, d.data())),
-            knowledgeProducts: kSnap.docs.map((d) => mapFromFirestoreDoc<KnowledgeProduct>('knowledgeProducts', d.id, d.data())),
-            storiesOfChange: sSnap.docs.map((d) => mapFromFirestoreDoc<StoryOfChange>('storiesOfChange', d.id, d.data())),
-            mediaCoverages: mSnap.docs.map((d) => mapFromFirestoreDoc<MediaCoverage>('mediaCoverages', d.id, d.data())),
-            learnings: lSnap.docs.map((d) => mapFromFirestoreDoc<ProjectLearning>('learnings', d.id, d.data())),
-          });
-        }
         return;
       }
 
       const existingProjects = await getDocs(
-        user.email?.toLowerCase() === ADMIN_EMAIL
+        isTokenAdmin
           ? query(collection(db, 'projects'), limit(1))
           : query(collection(db, 'projects'), where('ownerUid', '==', user.uid), limit(1))
       );
@@ -832,27 +687,6 @@ export async function ensureWorkspaceSeeded(user: User): Promise<void> {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-        const publicSnap = await getDoc(doc(db, 'publicPortal', 'snapshot'));
-        if (!publicSnap.exists()) {
-          const [pSnap, bSnap, aSnap, kSnap, sSnap, mSnap, lSnap] = await Promise.all([
-            getDocs(buildCollectionQuery('projects', user)),
-            getDocs(buildCollectionQuery('beneficiaries', user)),
-            getDocs(buildCollectionQuery('attendances', user)),
-            getDocs(buildCollectionQuery('knowledgeProducts', user)),
-            getDocs(buildCollectionQuery('storiesOfChange', user)),
-            getDocs(buildCollectionQuery('mediaCoverages', user)),
-            getDocs(buildCollectionQuery('learnings', user)),
-          ]);
-          await publishPublicSnapshot({
-            projects: pSnap.docs.map((d) => mapFromFirestoreDoc<Project>('projects', d.id, d.data())),
-            beneficiaries: bSnap.docs.map((d) => mapFromFirestoreDoc<Beneficiary>('beneficiaries', d.id, d.data())),
-            attendances: aSnap.docs.map((d) => mapFromFirestoreDoc<ActivityAttendance>('attendances', d.id, d.data())),
-            knowledgeProducts: kSnap.docs.map((d) => mapFromFirestoreDoc<KnowledgeProduct>('knowledgeProducts', d.id, d.data())),
-            storiesOfChange: sSnap.docs.map((d) => mapFromFirestoreDoc<StoryOfChange>('storiesOfChange', d.id, d.data())),
-            mediaCoverages: mSnap.docs.map((d) => mapFromFirestoreDoc<MediaCoverage>('mediaCoverages', d.id, d.data())),
-            learnings: lSnap.docs.map((d) => mapFromFirestoreDoc<ProjectLearning>('learnings', d.id, d.data())),
-          });
-        }
         return;
       }
 
@@ -874,11 +708,12 @@ export async function ensureWorkspaceSeeded(user: User): Promise<void> {
       for (const set of seedSets) {
         for (const raw of set.items) {
           const obj = raw as Record<string, unknown>;
-          const safeId = sanitizeFirestoreId(String(obj.id || `doc-${Date.now()}`));
+          const rawId = String(obj.id || `doc-${Date.now()}`);
+          const safeId = sanitizeFirestoreId(isTokenAdmin ? rawId : `${user.uid.slice(0, 8)}-${rawId}`);
           allOps.push({
             col: set.col,
             id: safeId,
-            payload: preparePayload(set.col, obj, {
+            payload: preparePayload(set.col, { ...obj, id: safeId }, {
               ownerUid: user.uid,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -904,16 +739,6 @@ export async function ensureWorkspaceSeeded(user: User): Promise<void> {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
-      await publishPublicSnapshot({
-        projects: INITIAL_PROJECTS,
-        beneficiaries: INITIAL_BENEFICIARIES,
-        attendances: INITIAL_ATTENDANCES,
-        knowledgeProducts: INITIAL_KNOWLEDGE_PRODUCTS,
-        storiesOfChange: INITIAL_STORIES_OF_CHANGE,
-        mediaCoverages: INITIAL_MEDIA_COVERAGES,
-        learnings: INITIAL_PROJECT_LEARNINGS,
-      });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `workspaceMeta/${metaId}`);
     }
@@ -925,18 +750,6 @@ export async function ensureWorkspaceSeeded(user: User): Promise<void> {
 
   seedInFlight = { uid: user.uid, promise: run };
   return run;
-}
-
-export async function connectFirebaseAndFetchUsers(): Promise<{ user: User; users: UserAccount[] }> {
-  const user = await signInWithGoogleFirebase();
-  await ensureWorkspaceSeeded(user);
-  try {
-    const snap = await getDocs(buildCollectionQuery('appUsers', user));
-    const users = snap.docs.map((d) => mapFromFirestoreDoc<UserAccount>('appUsers', d.id, d.data()));
-    return { user, users };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'appUsers');
-  }
 }
 
 export function subscribeWorkspaceCollections(

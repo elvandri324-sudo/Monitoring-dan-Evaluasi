@@ -12,7 +12,6 @@ import {
   Plus, 
   ShieldCheck, 
   FileText, 
-  Globe,
   FolderKanban,
   CheckCircle2,
   X,
@@ -52,7 +51,6 @@ interface AdminLayoutProps {
   setCurrentTab: (tab: AdminTabType) => void;
   userSession: UserSession | null;
   onLogout: () => void;
-  onGoToPublic?: () => void;
   projects: Project[];
   selectedProjectId: string;
   setSelectedProjectId: (id: string) => void;
@@ -74,7 +72,6 @@ export default function AdminLayout({
   setCurrentTab,
   userSession,
   onLogout,
-  onGoToPublic,
   projects,
   selectedProjectId,
   setSelectedProjectId,
@@ -178,17 +175,6 @@ export default function AdminLayout({
 
           {/* Navigation Links */}
           <nav className="space-y-1.5 pt-2">
-            {onGoToPublic && (
-              <button
-                id="sidebar-nav-public-home"
-                onClick={onGoToPublic}
-                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200 transition-all mb-3 shadow-2xs"
-              >
-                <Globe className="w-5 h-5 text-orange-600" />
-                <span>{isId ? '🌐 Beranda Pengunjung' : '🌐 Public Portal'}</span>
-              </button>
-            )}
-
             {visibleNavMenuItems.map((item) => {
               const Icon = item.icon;
               const isActive = currentTab === item.id;
@@ -318,7 +304,7 @@ export default function AdminLayout({
                 <Cloud className={`w-3.5 h-3.5 shrink-0 ${firebaseSyncing ? 'text-orange-600 animate-pulse' : 'text-sky-600'}`} />
                 <span>
                   {firebaseSyncing
-                    ? (isId ? 'Menghubungkan' : 'Connecting')
+                    ? (isId ? 'Menyimpan...' : 'Saving...')
                     : (isId ? 'Cloud Aktif' : 'Cloud Active')}
                 </span>
                 {!firebaseSyncing && (
@@ -481,19 +467,6 @@ export default function AdminLayout({
                 </>
               )}
             </div>
-
-            {/* Switch to Public Home Button */}
-            {onGoToPublic && (
-              <button
-                id="header-goto-public-btn"
-                onClick={onGoToPublic}
-                className="hidden lg:flex items-center gap-1.5 px-3 py-2 border border-orange-200 bg-orange-50 hover:bg-orange-100 text-orange-800 rounded-xl text-xs font-semibold shadow-2xs transition"
-                title={isId ? 'Lihat halaman statistik publik untuk pengunjung' : 'View public dashboard portal'}
-              >
-                <Globe className="w-3.5 h-3.5 text-orange-600" />
-                <span>{isId ? 'Beranda Pengunjung' : 'Public Portal'}</span>
-              </button>
-            )}
 
             {/* User Profile Card (Clickable to Edit Account, Photo, Username & Password) */}
             <button

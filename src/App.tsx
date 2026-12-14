@@ -1,32 +1,31 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { AlertCircle, LogOut, ShieldAlert, X } from 'lucide-react';
 import { auth } from './firebase';
 import {
   batchDeleteFromFirestore,
   batchUpsertToFirestore,
   clearKnownDocMeta,
   CollectionName,
-  connectFirebaseAndFetchUsers,
   deleteDocFromFirestore,
   ensureWorkspaceSeeded,
-  PublicPortalData,
-  publishPublicSnapshot,
-  subscribePublicPortalSnapshot,
+  resolveUserSessionFromFirebase,
+  signInWithGoogleFirebase,
+  signOutFirebase,
   subscribeWorkspaceCollections,
   upsertDocToFirestore,
   WorkspaceData,
 } from './services/firebaseSync';
-import { 
-  Project, 
-  Beneficiary, 
-  ActivityAttendance, 
-  Outcome, 
-  Output, 
-  Activity, 
-  Indicator, 
-  StatusProgress, 
+import {
+  Project,
+  Beneficiary,
+  ActivityAttendance,
+  Outcome,
+  Output,
+  Activity,
+  Indicator,
+  StatusProgress,
   TeamMember,
-  UserSession,
   KnowledgeProduct,
   StoryOfChange,
   MediaCoverage,
@@ -34,11 +33,10 @@ import {
   MoVDocument,
   ReportItem,
   ReportStatus,
-  ReportType,
   UserAccount,
   ErrorReport,
   AccompaniedGroup,
-  AccompaniedGroupMember
+  AccompaniedGroupMember,
 } from './types';
 import LoginPage from './components/LoginPage';
 import AdminLayout, { AdminTabType } from './components/AdminLayout';
@@ -61,7 +59,6 @@ import ReportGeneratorModal from './components/ReportGeneratorModal';
 import DeleteProjectModal from './components/DeleteProjectModal';
 import ActivityFormModal from './components/ActivityFormModal';
 import AccountSettingsModal from './components/AccountSettingsModal';
-import PublicHomePage from './components/PublicHomePage';
 
 const LEGACY_LOCAL_STORAGE_KEYS = [
   'simev_user_session_v3',
@@ -81,11 +78,6 @@ const LEGACY_LOCAL_STORAGE_KEYS = [
 ];
 
 export default function App() {
-  // View mode: 'public' (Home page statistik pengunjung) vs 'admin' (Entri data & manajemen)
-  const [viewMode, setViewMode] = useState<'public' | 'admin'>('public');
-
-  // Authentication & User Session state (Memory + Firebase Auth only, never persisted in localStorage)
-  const [userSession, setUserSession] = useState<UserSession | null>(null);
   const [showLoginToast, setShowLoginToast] = useState(false);
 
   // Navigation state
@@ -104,15 +96,6 @@ export default function App() {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [accompaniedGroups, setAccompaniedGroups] = useState<AccompaniedGroup[]>([]);
   const [errorReports, setErrorReports] = useState<ErrorReport[]>([]);
-
-  // Purge any legacy browser localStorage data keys so all browsers read exclusively from database
-  useEffect(() => {
-    try {
-      LEGACY_LOCAL_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
 
   // Modals state
   const [showBeneficiaryModal, setShowBeneficiaryModal] = useState(false);
@@ -135,32 +118,33 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [firebaseSyncing, setFirebaseSyncing] = useState(false);
   const [firebaseError, setFirebaseError] = useState<string | null>(null);
+  const [firebaseAuthError, setFirebaseAuthError] = useState<{
+    message: string;
+    code: string | null;
+  } | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [workspaceSyncedOnce, setWorkspaceSyncedOnce] = useState(false);
-  const [publicSnapshot, setPublicSnapshot] = useState<PublicPortalData | null>(null);
-  const [publicSnapshotLoaded, setPublicSnapshotLoaded] = useState(false);
 
   const pendingWritesRef = useRef<number>(0);
-  const latestPublicDataRef = useRef<PublicPortalData>({
-    projects: [],
-    beneficiaries: [],
-    attendances: [],
-    knowledgeProducts: [],
-    storiesOfChange: [],
-    mediaCoverages: [],
-    learnings: [],
-  });
+  const lastLoginUpdatedUidRef = useRef<string | null>(null);
+  const loginToastTimerRef = useRef<number | null>(null);
+
+  // Purge any legacy browser localStorage data keys so all browsers read exclusively from Firebase
+  useEffect(() => {
+    try {
+      LEGACY_LOCAL_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
-    latestPublicDataRef.current = {
-      projects,
-      beneficiaries,
-      attendances,
-      knowledgeProducts,
-      storiesOfChange,
-      mediaCoverages,
-      learnings,
+    return () => {
+      if (loginToastTimerRef.current !== null) {
+        window.clearTimeout(loginToastTimerRef.current);
+      }
     };
-  }, [projects, beneficiaries, attendances, knowledgeProducts, storiesOfChange, mediaCoverages, learnings]);
+  }, []);
 
   const trackCloudWrite = useCallback((writePromise: Promise<unknown>) => {
     pendingWritesRef.current += 1;
@@ -176,18 +160,6 @@ export default function App() {
         }
       });
   }, []);
-
-  const syncPublicPortalAfterMutation = useCallback(
-    (overrides: Partial<PublicPortalData>) => {
-      const nextPublic: PublicPortalData = {
-        ...latestPublicDataRef.current,
-        ...overrides,
-      };
-      latestPublicDataRef.current = nextPublic;
-      trackCloudWrite(publishPublicSnapshot(nextPublic));
-    },
-    [trackCloudWrite]
-  );
 
   const upsertRecordToCloud = useCallback(
     <T extends { id: string }>(colName: CollectionName, item: T) => {
@@ -233,10 +205,10 @@ export default function App() {
 
       if (!user || !user.emailVerified) {
         clearKnownDocMeta();
+        lastLoginUpdatedUidRef.current = null;
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
-        setUserSession(null);
         setProjects([]);
         setBeneficiaries([]);
         setAttendances([]);
@@ -253,6 +225,7 @@ export default function App() {
 
       setFirebaseUser(user);
       setFirebaseError(null);
+      setFirebaseAuthError(null);
       setFirebaseSyncing(true);
 
       try {
@@ -299,92 +272,96 @@ export default function App() {
 
   const isCloudConnected = Boolean(firebaseUser && firebaseUser.emailVerified);
 
-  // Real-time Public Portal Firestore listener so Preview & every browser/device display identical live data
+  const { session: resolvedSession, disabledStatus } = useMemo(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      return { session: null, disabledStatus: undefined };
+    }
+    return resolveUserSessionFromFirebase(firebaseUser, users);
+  }, [firebaseUser, users]);
+
+  const userSession = resolvedSession;
+
+  // Record lastLogin once per sign-in session after real-time workspace loads
   useEffect(() => {
-    if (isCloudConnected) return;
+    if (!isCloudConnected || !workspaceSyncedOnce || !firebaseUser || !userSession || !userSession.isLoggedIn || disabledStatus) {
+      return;
+    }
+    if (lastLoginUpdatedUidRef.current === firebaseUser.uid) {
+      return;
+    }
 
-    const unsubscribePublic = subscribePublicPortalSnapshot((data) => {
-      setPublicSnapshot(data);
-      setPublicSnapshotLoaded(true);
-    });
+    const emailLower = (firebaseUser.email || '').trim().toLowerCase();
+    const matchedUser = users.find(
+      (u) => u.id === userSession.id || (emailLower && u.email.trim().toLowerCase() === emailLower)
+    );
+    lastLoginUpdatedUidRef.current = firebaseUser.uid;
 
-    return () => {
-      unsubscribePublic();
-    };
-  }, [isCloudConnected]);
+    if (matchedUser) {
+      const now = new Date();
+      const formattedDate = `${now.toISOString().split('T')[0]} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      upsertRecordToCloud('appUsers', { ...matchedUser, lastLogin: formattedDate });
+    }
+  }, [isCloudConnected, workspaceSyncedOnce, firebaseUser, userSession, disabledStatus, users, upsertRecordToCloud]);
 
-  const handleConnectAndFetchUsers = async (): Promise<UserAccount[] | null> => {
+  const handleSignInWithGoogle = async () => {
+    setFirebaseAuthError(null);
     setFirebaseError(null);
-    setFirebaseSyncing(true);
+    setIsSigningIn(true);
     try {
-      const result = await connectFirebaseAndFetchUsers();
-      setFirebaseUser(result.user);
-      setUsers(result.users);
-      setFirebaseSyncing(false);
-      return result.users;
-    } catch (err) {
-      setFirebaseSyncing(false);
-      const msg = err instanceof Error ? err.message : '';
+      await signInWithGoogleFirebase();
+      setShowLoginToast(true);
+      if (loginToastTimerRef.current !== null) {
+        window.clearTimeout(loginToastTimerRef.current);
+      }
+      loginToastTimerRef.current = window.setTimeout(() => {
+        setShowLoginToast(false);
+      }, 4000);
+    } catch (err: unknown) {
+      const firebaseErr = err as { code?: string; message?: string };
+      const rawMsg = firebaseErr?.message || (err instanceof Error ? err.message : '');
+      const rawCode = firebaseErr?.code || null;
       const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
-      if (msg.includes('unauthorized-domain')) {
-        setFirebaseError(
-          `Domain "${currentHost || 'saat ini'}" belum terdaftar di Authorized Domains Firebase Authentication (proyek promising-bolt-zbcxw). Tambahkan "${currentHost}" di Firebase Console → Authentication → Settings → Authorized domains, atau buka aplikasi melalui URL Preview / Shared App AI Studio.`
-        );
-      } else if (msg.includes('popup-blocked')) {
-        setFirebaseError(
-          'Browser memblokir jendela verifikasi Google pada mode preview. Izinkan popup untuk situs ini atau buka lewat tab browser baru.'
-        );
-      } else if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        setFirebaseError(
-          'Verifikasi Google dibatalkan. Silakan selesaikan verifikasi untuk masuk ke dashboard.'
-        );
-      } else if (msg) {
-        setFirebaseError(msg);
+
+      if (rawCode === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
+        setFirebaseAuthError({
+          code: 'auth/unauthorized-domain',
+          message: `Domain "${currentHost || 'saat ini'}" belum terdaftar di Authorized Domains Firebase Authentication (proyek promising-bolt-zbcxw). Tambahkan domain tersebut di Firebase Console atau buka aplikasi melalui URL resmi.`,
+        });
+      } else if (rawCode === 'auth/popup-blocked' || rawMsg.includes('popup-blocked')) {
+        setFirebaseAuthError({
+          code: 'auth/popup-blocked',
+          message: 'Browser memblokir jendela login Google pada mode preview. Izinkan popup untuk situs ini atau buka aplikasi di tab browser penuh.',
+        });
+      } else if (
+        rawCode === 'auth/popup-closed-by-user' ||
+        rawCode === 'auth/cancelled-popup-request' ||
+        rawMsg.includes('popup-closed-by-user') ||
+        rawMsg.includes('cancelled-popup-request')
+      ) {
+        setFirebaseAuthError({
+          code: 'auth/popup-closed-by-user',
+          message: 'Login Google dibatalkan sebelum selesai. Silakan coba lagi untuk masuk ke dashboard.',
+        });
+      } else {
+        setFirebaseAuthError({
+          code: rawCode,
+          message: rawMsg || 'Gagal masuk dengan Google. Silakan coba beberapa saat lagi.',
+        });
       }
-      return null;
+    } finally {
+      setIsSigningIn(false);
     }
   };
 
-  // Login / Logout Handlers
-  const handleLogin = (session: UserSession) => {
-    setUserSession(session);
-    setShowLoginToast(true);
-
-    // Update lastLogin in users state & cloud database
-    const now = new Date();
-    const formattedDate = `${now.toISOString().split('T')[0]} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    setUsers(prev => {
-      const next = prev.map(u =>
-        u.email.toLowerCase() === session.email.toLowerCase() || (session.username && u.username.toLowerCase() === session.username.toLowerCase())
-          ? { ...u, lastLogin: formattedDate }
-          : u
-      );
-      if (isCloudConnected) {
-        const targetUser = next.find(
-          u => u.email.toLowerCase() === session.email.toLowerCase() || (session.username && u.username.toLowerCase() === session.username.toLowerCase())
-        );
-        if (targetUser) void upsertRecordToCloud('appUsers', targetUser);
-      }
-      return next;
-    });
-
-    // Determine initial project scope
-    const hasAllAccess = session.role === 'Super Admin' || session.assignedProjectIds?.includes('all');
-    if (!hasAllAccess && session.assignedProjectIds && session.assignedProjectIds.length > 0) {
-      setSelectedProjectId(session.assignedProjectIds[0]);
-    } else {
-      setSelectedProjectId('all');
+  const handleLogout = async () => {
+    setShowLoginToast(false);
+    setCurrentTab('dashboard');
+    setSelectedProjectId('all');
+    try {
+      await signOutFirebase();
+    } catch (err) {
+      setFirebaseError(err instanceof Error ? err.message : 'Gagal keluar dari sesi Firebase.');
     }
-
-    // Auto-dismiss toast after 4 seconds
-    setTimeout(() => {
-      setShowLoginToast(false);
-    }, 4000);
-  };
-
-  const handleLogout = () => {
-    setUserSession(null);
-    setViewMode('public');
   };
 
   // Beneficiary Handlers
@@ -393,18 +370,17 @@ export default function App() {
     let nextBeneficiaries: Beneficiary[];
     if ('id' in beneficiaryData && beneficiaryData.id) {
       savedRecord = beneficiaryData as Beneficiary;
-      nextBeneficiaries = beneficiaries.map(b => b.id === savedRecord.id ? savedRecord : b);
+      nextBeneficiaries = beneficiaries.map((b) => (b.id === savedRecord.id ? savedRecord : b));
     } else {
       savedRecord = {
         ...beneficiaryData,
-        id: `ben-${Date.now().toString().slice(-6)}`
+        id: `ben-${Date.now().toString().slice(-6)}`,
       };
       nextBeneficiaries = [savedRecord, ...beneficiaries];
     }
     setBeneficiaries(nextBeneficiaries);
     if (isCloudConnected) {
       upsertRecordToCloud('beneficiaries', savedRecord);
-      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries });
     }
     setEditingBeneficiary(null);
   };
@@ -415,29 +391,23 @@ export default function App() {
   };
 
   const handleDeleteBeneficiary = (id: string) => {
-    const removedAttendanceIds = attendances.filter(a => a.beneficiaryId === id).map(a => a.id);
-    const nextBeneficiaries = beneficiaries.filter(b => b.id !== id);
-    const nextAttendances = attendances.filter(a => a.beneficiaryId !== id);
-    setBeneficiaries(nextBeneficiaries);
-    setAttendances(nextAttendances);
+    const removedAttendanceIds = attendances.filter((a) => a.beneficiaryId === id).map((a) => a.id);
+    setBeneficiaries((prev) => prev.filter((b) => b.id !== id));
+    setAttendances((prev) => prev.filter((a) => a.beneficiaryId !== id));
     if (isCloudConnected) {
       deleteRecordFromCloud('beneficiaries', id);
       if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
-      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries, attendances: nextAttendances });
     }
   };
 
   const handleDeleteMultipleBeneficiaries = (ids: string[]) => {
     const idSet = new Set(ids);
-    const removedAttendanceIds = attendances.filter(a => idSet.has(a.beneficiaryId)).map(a => a.id);
-    const nextBeneficiaries = beneficiaries.filter(b => !idSet.has(b.id));
-    const nextAttendances = attendances.filter(a => !idSet.has(a.beneficiaryId));
-    setBeneficiaries(nextBeneficiaries);
-    setAttendances(nextAttendances);
+    const removedAttendanceIds = attendances.filter((a) => idSet.has(a.beneficiaryId)).map((a) => a.id);
+    setBeneficiaries((prev) => prev.filter((b) => !idSet.has(b.id)));
+    setAttendances((prev) => prev.filter((a) => !idSet.has(a.beneficiaryId)));
     if (isCloudConnected) {
       batchDeleteRecordsFromCloud('beneficiaries', ids);
       if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
-      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries, attendances: nextAttendances });
     }
   };
 
@@ -448,40 +418,37 @@ export default function App() {
     const timestamp = Date.now().toString().slice(-6);
     const newItems: Beneficiary[] = newBeneficiariesData.map((data, index) => ({
       ...data,
-      id: `ben-imp-${timestamp}-${index + 1}`
+      id: `ben-imp-${timestamp}-${index + 1}`,
     }));
 
     let updatedList = [...beneficiaries];
     if (updatedBeneficiariesData.length > 0) {
-      const updateMap = new Map(updatedBeneficiariesData.map(u => [u.id, u]));
-      updatedList = updatedList.map(item => updateMap.has(item.id) ? updateMap.get(item.id)! : item);
+      const updateMap = new Map(updatedBeneficiariesData.map((u) => [u.id, u]));
+      updatedList = updatedList.map((item) => (updateMap.has(item.id) ? updateMap.get(item.id)! : item));
     }
-    const nextBeneficiaries = [...newItems, ...updatedList];
-    setBeneficiaries(nextBeneficiaries);
+    setBeneficiaries([...newItems, ...updatedList]);
 
     if (isCloudConnected) {
       batchUpsertRecordsToCloud('beneficiaries', [...newItems, ...updatedBeneficiariesData]);
-      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries });
     }
   };
 
   const updateProjectAndSync = (projectId: string, updater: (project: Project) => Project) => {
-    const nextProjects = projects.map(p => (p.id === projectId ? updater(p) : p));
+    const nextProjects = projects.map((p) => (p.id === projectId ? updater(p) : p));
     setProjects(nextProjects);
     if (isCloudConnected) {
-      const updated = nextProjects.find(p => p.id === projectId);
+      const updated = nextProjects.find((p) => p.id === projectId);
       if (updated) {
         upsertRecordToCloud('projects', updated);
-        syncPublicPortalAfterMutation({ projects: nextProjects });
       }
     }
   };
 
   // Project Handlers
   const handleSaveProject = (projectData: Project) => {
-    const exists = projects.some(p => p.id === projectData.id);
+    const exists = projects.some((p) => p.id === projectData.id);
     const nextProjects = exists
-      ? projects.map(p => p.id === projectData.id ? projectData : p)
+      ? projects.map((p) => (p.id === projectData.id ? projectData : p))
       : [...projects, projectData];
     setProjects(nextProjects);
     if (!exists) {
@@ -489,7 +456,6 @@ export default function App() {
     }
     if (isCloudConnected) {
       upsertRecordToCloud('projects', projectData);
-      syncPublicPortalAfterMutation({ projects: nextProjects });
     }
     setEditingProject(null);
   };
@@ -500,22 +466,19 @@ export default function App() {
   };
 
   const handlePromptDeleteProject = (projectId: string) => {
-    const proj = projects.find(p => p.id === projectId);
+    const proj = projects.find((p) => p.id === projectId);
     if (proj) {
       setProjectToDelete(proj);
     }
   };
 
   const handleConfirmDeleteProject = (projectId: string) => {
-    const removedAttendanceIds = attendances.filter(a => a.projectId === projectId).map(a => a.id);
-    const nextProjects = projects.filter(p => p.id !== projectId);
-    const nextAttendances = attendances.filter(a => a.projectId !== projectId);
-    setProjects(nextProjects);
-    setAttendances(nextAttendances);
+    const removedAttendanceIds = attendances.filter((a) => a.projectId === projectId).map((a) => a.id);
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    setAttendances((prev) => prev.filter((a) => a.projectId !== projectId));
     if (isCloudConnected) {
       deleteRecordFromCloud('projects', projectId);
       if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
-      syncPublicPortalAfterMutation({ projects: nextProjects, attendances: nextAttendances });
     }
     if (selectedProjectId === projectId) {
       setSelectedProjectId('all');
@@ -527,25 +490,25 @@ export default function App() {
   const handleAddTeamMember = (projectId: string, memberData: Omit<TeamMember, 'id'>) => {
     const newMember: TeamMember = {
       ...memberData,
-      id: `tm-${Date.now().toString().slice(-5)}`
+      id: `tm-${Date.now().toString().slice(-5)}`,
     };
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      teamMembers: [...p.teamMembers, newMember]
+      teamMembers: [...p.teamMembers, newMember],
     }));
   };
 
   const handleUpdateTeamMember = (projectId: string, memberId: string, updatedData: Partial<TeamMember>) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      teamMembers: p.teamMembers.map(m => m.id === memberId ? { ...m, ...updatedData } : m)
+      teamMembers: p.teamMembers.map((m) => (m.id === memberId ? { ...m, ...updatedData } : m)),
     }));
   };
 
   const handleRemoveTeamMember = (projectId: string, memberId: string) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      teamMembers: p.teamMembers.filter(m => m.id !== memberId)
+      teamMembers: p.teamMembers.filter((m) => m.id !== memberId),
     }));
   };
 
@@ -562,13 +525,13 @@ export default function App() {
     const updateHelper = (ind: Indicator): Indicator => {
       if (ind.id !== indicatorId) return ind;
 
-      const updatedHistory = periodicLog 
+      const updatedHistory = periodicLog
         ? [...(ind.progressHistory || []), periodicLog]
-        : (ind.progressHistory || []);
+        : ind.progressHistory || [];
 
-      const updatedMov = movDocuments 
+      const updatedMov = movDocuments
         ? [...(ind.movDocuments || []), ...movDocuments]
-        : (ind.movDocuments || []);
+        : ind.movDocuments || [];
 
       return {
         ...ind,
@@ -577,21 +540,21 @@ export default function App() {
         notes: notes || ind.notes,
         progressHistory: updatedHistory,
         movDocuments: updatedMov,
-        lastUpdated: new Date().toISOString().split('T')[0]
+        lastUpdated: new Date().toISOString().split('T')[0],
       };
     };
 
-    updateProjectAndSync(projectId, p => {
-      const updatedGoalInds = p.goalIndicators?.map(ind => updateHelper(ind));
+    updateProjectAndSync(projectId, (p) => {
+      const updatedGoalInds = p.goalIndicators?.map((ind) => updateHelper(ind));
 
-      const updatedOutcomes = p.outcomes.map(oc => {
-        const ocInds = oc.indicators.map(ind => updateHelper(ind));
+      const updatedOutcomes = p.outcomes.map((oc) => {
+        const ocInds = oc.indicators.map((ind) => updateHelper(ind));
 
-        const updatedOutputs = oc.outputs.map(op => {
-          const opInds = op.indicators.map(ind => updateHelper(ind));
+        const updatedOutputs = oc.outputs.map((op) => {
+          const opInds = op.indicators.map((ind) => updateHelper(ind));
 
-          const updatedActivities = op.activities.map(act => {
-            const actInds = act.indicators?.map(ind => updateHelper(ind));
+          const updatedActivities = op.activities.map((act) => {
+            const actInds = act.indicators?.map((ind) => updateHelper(ind));
             return { ...act, indicators: actInds || [] };
           });
 
@@ -604,7 +567,7 @@ export default function App() {
       return {
         ...p,
         goalIndicators: updatedGoalInds,
-        outcomes: updatedOutcomes
+        outcomes: updatedOutcomes,
       };
     });
   };
@@ -617,26 +580,23 @@ export default function App() {
       title: outcome.title || 'Outcome Baru',
       description: outcome.description || '',
       indicators: outcome.indicators || [],
-      outputs: outcome.outputs || []
+      outputs: outcome.outputs || [],
     };
 
-    updateProjectAndSync(projectId, p => ({ ...p, outcomes: [...p.outcomes, newOc] }));
+    updateProjectAndSync(projectId, (p) => ({ ...p, outcomes: [...p.outcomes, newOc] }));
   };
 
   const handleUpdateOutcome = (projectId: string, outcomeId: string, updatedData: Partial<Outcome>) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.map(oc => {
-        if (oc.id !== outcomeId) return oc;
-        return { ...oc, ...updatedData };
-      })
+      outcomes: p.outcomes.map((oc) => (oc.id !== outcomeId ? oc : { ...oc, ...updatedData })),
     }));
   };
 
   const handleDeleteOutcome = (projectId: string, outcomeId: string) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.filter(oc => oc.id !== outcomeId)
+      outcomes: p.outcomes.filter((oc) => oc.id !== outcomeId),
     }));
   };
 
@@ -649,44 +609,42 @@ export default function App() {
       description: output.description || '',
       targetDate: output.targetDate || '2026-12-31',
       indicators: output.indicators || [],
-      activities: output.activities || []
+      activities: output.activities || [],
     };
 
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.map(oc => {
-        if (oc.id !== outcomeId) return oc;
-        return { ...oc, outputs: [...oc.outputs, newOp] };
-      })
+      outcomes: p.outcomes.map((oc) =>
+        oc.id !== outcomeId ? oc : { ...oc, outputs: [...oc.outputs, newOp] }
+      ),
     }));
   };
 
   const handleUpdateOutput = (projectId: string, outcomeId: string, outputId: string, updatedData: Partial<Output>) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.map(oc => {
-        if (oc.id !== outcomeId) return oc;
-        return {
-          ...oc,
-          outputs: oc.outputs.map(op => {
-            if (op.id !== outputId) return op;
-            return { ...op, ...updatedData };
-          })
-        };
-      })
+      outcomes: p.outcomes.map((oc) =>
+        oc.id !== outcomeId
+          ? oc
+          : {
+              ...oc,
+              outputs: oc.outputs.map((op) => (op.id !== outputId ? op : { ...op, ...updatedData })),
+            }
+      ),
     }));
   };
 
   const handleDeleteOutput = (projectId: string, outcomeId: string, outputId: string) => {
-    updateProjectAndSync(projectId, p => ({
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.map(oc => {
-        if (oc.id !== outcomeId) return oc;
-        return {
-          ...oc,
-          outputs: oc.outputs.filter(op => op.id !== outputId)
-        };
-      })
+      outcomes: p.outcomes.map((oc) =>
+        oc.id !== outcomeId
+          ? oc
+          : {
+              ...oc,
+              outputs: oc.outputs.filter((op) => op.id !== outputId),
+            }
+      ),
     }));
   };
 
@@ -696,21 +654,21 @@ export default function App() {
       return {
         ...ind,
         ...updatedData,
-        lastUpdated: new Date().toISOString().split('T')[0]
+        lastUpdated: new Date().toISOString().split('T')[0],
       };
     };
 
-    updateProjectAndSync(projectId, p => {
-      const updatedGoalInds = p.goalIndicators?.map(ind => updateDetails(ind));
+    updateProjectAndSync(projectId, (p) => {
+      const updatedGoalInds = p.goalIndicators?.map((ind) => updateDetails(ind));
 
-      const updatedOutcomes = p.outcomes.map(oc => {
-        const ocInds = oc.indicators.map(ind => updateDetails(ind));
+      const updatedOutcomes = p.outcomes.map((oc) => {
+        const ocInds = oc.indicators.map((ind) => updateDetails(ind));
 
-        const updatedOutputs = oc.outputs.map(op => {
-          const opInds = op.indicators.map(ind => updateDetails(ind));
+        const updatedOutputs = oc.outputs.map((op) => {
+          const opInds = op.indicators.map((ind) => updateDetails(ind));
 
-          const updatedActivities = op.activities.map(act => {
-            const actInds = act.indicators?.map(ind => updateDetails(ind));
+          const updatedActivities = op.activities.map((act) => {
+            const actInds = act.indicators?.map((ind) => updateDetails(ind));
             return { ...act, indicators: actInds || [] };
           });
 
@@ -723,23 +681,23 @@ export default function App() {
       return {
         ...p,
         goalIndicators: updatedGoalInds,
-        outcomes: updatedOutcomes
+        outcomes: updatedOutcomes,
       };
     });
   };
 
   const handleDeleteIndicator = (projectId: string, indicatorId: string) => {
-    updateProjectAndSync(projectId, p => {
-      const updatedGoalInds = p.goalIndicators?.filter(ind => ind.id !== indicatorId);
+    updateProjectAndSync(projectId, (p) => {
+      const updatedGoalInds = p.goalIndicators?.filter((ind) => ind.id !== indicatorId);
 
-      const updatedOutcomes = p.outcomes.map(oc => {
-        const ocInds = oc.indicators.filter(ind => ind.id !== indicatorId);
+      const updatedOutcomes = p.outcomes.map((oc) => {
+        const ocInds = oc.indicators.filter((ind) => ind.id !== indicatorId);
 
-        const updatedOutputs = oc.outputs.map(op => {
-          const opInds = op.indicators.filter(ind => ind.id !== indicatorId);
+        const updatedOutputs = oc.outputs.map((op) => {
+          const opInds = op.indicators.filter((ind) => ind.id !== indicatorId);
 
-          const updatedActivities = op.activities.map(act => {
-            const actInds = act.indicators?.filter(ind => ind.id !== indicatorId);
+          const updatedActivities = op.activities.map((act) => {
+            const actInds = act.indicators?.filter((ind) => ind.id !== indicatorId);
             return { ...act, indicators: actInds || [] };
           });
 
@@ -752,7 +710,7 @@ export default function App() {
       return {
         ...p,
         goalIndicators: updatedGoalInds,
-        outcomes: updatedOutcomes
+        outcomes: updatedOutcomes,
       };
     });
   };
@@ -773,10 +731,10 @@ export default function App() {
 
   const handleSaveActivity = (projectId: string, outputId: string, activityData: Partial<Activity>) => {
     const actId = activityData.id || `act-${Date.now().toString().slice(-6)}`;
-    
+
     const newAct: Activity = {
       id: actId,
-      outputId: outputId,
+      outputId,
       code: activityData.code || `ACT-${Date.now().toString().slice(-2)}`,
       title: activityData.title || 'Kegiatan Baru',
       description: activityData.description || '',
@@ -790,39 +748,36 @@ export default function App() {
       status: activityData.status || 'Direncanakan',
       leadPerson: activityData.leadPerson || 'Project Officer',
       indicators: activityData.indicators || [],
-      createdAt: activityData.createdAt || new Date().toISOString()
+      createdAt: activityData.createdAt || new Date().toISOString(),
     };
 
-    updateProjectAndSync(projectId, p => {
-      // Check if this activity already exists in any output to update it
+    updateProjectAndSync(projectId, (p) => {
       let activityUpdated = false;
 
-      const updatedOutcomes = p.outcomes.map(oc => ({
+      const updatedOutcomes = p.outcomes.map((oc) => ({
         ...oc,
-        outputs: oc.outputs.map(op => {
-          const hasExisting = op.activities.some(a => a.id === actId);
+        outputs: oc.outputs.map((op) => {
+          const hasExisting = op.activities.some((a) => a.id === actId);
           if (hasExisting) {
             activityUpdated = true;
             return {
               ...op,
-              activities: op.activities.map(a => a.id === actId ? newAct : a)
+              activities: op.activities.map((a) => (a.id === actId ? newAct : a)),
             };
           }
 
-          // If this is the target output and it wasn't existing, append it
           if (op.id === outputId && !activityUpdated) {
             activityUpdated = true;
             return {
               ...op,
-              activities: [...op.activities, newAct]
+              activities: [...op.activities, newAct],
             };
           }
 
           return op;
-        })
+        }),
       }));
 
-      // If output wasn't matched directly (e.g. first outcome/output fallback)
       if (!activityUpdated && updatedOutcomes[0]?.outputs[0]) {
         updatedOutcomes[0] = {
           ...updatedOutcomes[0],
@@ -834,7 +789,7 @@ export default function App() {
 
       return {
         ...p,
-        outcomes: updatedOutcomes
+        outcomes: updatedOutcomes,
       };
     });
 
@@ -847,22 +802,20 @@ export default function App() {
   };
 
   const handleDeleteActivity = (projectId: string, activityId: string) => {
-    const removedAttendanceIds = attendances.filter(att => att.activityId === activityId).map(att => att.id);
-    const nextAttendances = attendances.filter(att => att.activityId !== activityId);
-    updateProjectAndSync(projectId, p => ({
+    const removedAttendanceIds = attendances.filter((att) => att.activityId === activityId).map((att) => att.id);
+    updateProjectAndSync(projectId, (p) => ({
       ...p,
-      outcomes: p.outcomes.map(oc => ({
+      outcomes: p.outcomes.map((oc) => ({
         ...oc,
-        outputs: oc.outputs.map(op => ({
+        outputs: oc.outputs.map((op) => ({
           ...op,
-          activities: op.activities.filter(a => a.id !== activityId)
-        }))
-      }))
+          activities: op.activities.filter((a) => a.id !== activityId),
+        })),
+      })),
     }));
-    setAttendances(nextAttendances);
+    setAttendances((prev) => prev.filter((att) => att.activityId !== activityId));
     if (isCloudConnected && removedAttendanceIds.length > 0) {
       batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
-      syncPublicPortalAfterMutation({ attendances: nextAttendances });
     }
   };
 
@@ -887,10 +840,10 @@ export default function App() {
       frequency: indicator.frequency || 'Kuartal',
       disaggregationRequired: indicator.disaggregationRequired ?? true,
       status: indicator.status || 'Belum Dimulai',
-      lastUpdated: new Date().toISOString().split('T')[0]
+      lastUpdated: new Date().toISOString().split('T')[0],
     };
 
-    updateProjectAndSync(projectId, p => {
+    updateProjectAndSync(projectId, (p) => {
       if (parentLevel === 'Goal') {
         return { ...p, goalIndicators: [...(p.goalIndicators || []), newInd] };
       }
@@ -898,39 +851,36 @@ export default function App() {
       if (parentLevel === 'Outcome') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => {
-            if (oc.id !== parentId) return oc;
-            return { ...oc, indicators: [...oc.indicators, newInd] };
-          })
+          outcomes: p.outcomes.map((oc) =>
+            oc.id !== parentId ? oc : { ...oc, indicators: [...oc.indicators, newInd] }
+          ),
         };
       }
 
       if (parentLevel === 'Output') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => ({
+          outcomes: p.outcomes.map((oc) => ({
             ...oc,
-            outputs: oc.outputs.map(op => {
-              if (op.id !== parentId) return op;
-              return { ...op, indicators: [...op.indicators, newInd] };
-            })
-          }))
+            outputs: oc.outputs.map((op) =>
+              op.id !== parentId ? op : { ...op, indicators: [...op.indicators, newInd] }
+            ),
+          })),
         };
       }
 
       if (parentLevel === 'Activity') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => ({
+          outcomes: p.outcomes.map((oc) => ({
             ...oc,
-            outputs: oc.outputs.map(op => ({
+            outputs: oc.outputs.map((op) => ({
               ...op,
-              activities: op.activities.map(act => {
-                if (act.id !== parentId) return act;
-                return { ...act, indicators: [...(act.indicators || []), newInd] };
-              })
-            }))
-          }))
+              activities: op.activities.map((act) =>
+                act.id !== parentId ? act : { ...act, indicators: [...(act.indicators || []), newInd] }
+              ),
+            })),
+          })),
         };
       }
 
@@ -941,7 +891,7 @@ export default function App() {
   // Attendance Handlers
   const handleAddAttendance = (attendanceData: Omit<ActivityAttendance, 'id'>) => {
     const exists = attendances.some(
-      a => a.activityId === attendanceData.activityId && a.beneficiaryId === attendanceData.beneficiaryId
+      (a) => a.activityId === attendanceData.activityId && a.beneficiaryId === attendanceData.beneficiaryId
     );
     if (exists) {
       return { success: false, message: 'Penerima manfaat ini sudah terdaftar dalam kegiatan ini (anti duplikasi).' };
@@ -949,23 +899,19 @@ export default function App() {
 
     const newAtt: ActivityAttendance = {
       ...attendanceData,
-      id: `att-${Date.now().toString().slice(-6)}`
+      id: `att-${Date.now().toString().slice(-6)}`,
     };
-    const nextAttendances = [newAtt, ...attendances];
-    setAttendances(nextAttendances);
+    setAttendances((prev) => [newAtt, ...prev]);
     if (isCloudConnected) {
       upsertRecordToCloud('attendances', newAtt);
-      syncPublicPortalAfterMutation({ attendances: nextAttendances });
     }
     return { success: true, message: 'Peserta berhasil ditambahkan ke daftar hadir.' };
   };
 
   const handleRemoveAttendance = (attendanceId: string) => {
-    const nextAttendances = attendances.filter(a => a.id !== attendanceId);
-    setAttendances(nextAttendances);
+    setAttendances((prev) => prev.filter((a) => a.id !== attendanceId));
     if (isCloudConnected) {
       deleteRecordFromCloud('attendances', attendanceId);
-      syncPublicPortalAfterMutation({ attendances: nextAttendances });
     }
   };
 
@@ -1008,230 +954,202 @@ export default function App() {
       if (normalized.learnings?.length) writeOps.push(batchUpsertToFirestore('learnings', normalized.learnings));
       if (normalized.reports?.length) writeOps.push(batchUpsertToFirestore('reports', normalized.reports));
 
-      const publicOverrides: Partial<PublicPortalData> = {
-        ...(normalized.projects ? { projects: normalized.projects } : {}),
-        ...(normalized.beneficiaries ? { beneficiaries: normalized.beneficiaries } : {}),
-        ...(normalized.attendances ? { attendances: normalized.attendances } : {}),
-        ...(normalized.knowledgeProducts ? { knowledgeProducts: normalized.knowledgeProducts } : {}),
-        ...(normalized.storiesOfChange ? { storiesOfChange: normalized.storiesOfChange } : {}),
-        ...(normalized.mediaCoverages ? { mediaCoverages: normalized.mediaCoverages } : {}),
-        ...(normalized.learnings ? { learnings: normalized.learnings } : {}),
-      };
       if (writeOps.length > 0) {
         trackCloudWrite(Promise.all(writeOps));
       }
-      syncPublicPortalAfterMutation(publicOverrides);
     }
   };
 
   // Reports Handlers
   const handleSaveReport = (item: ReportItem) => {
-    const exists = reports.some(d => d.id === item.id);
+    const exists = reports.some((d) => d.id === item.id);
     const savedItem: ReportItem = exists
       ? { ...item, updatedAt: new Date().toISOString() }
       : { ...item, createdAt: item.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
-    setReports(prev => (exists ? prev.map(d => d.id === item.id ? savedItem : d) : [savedItem, ...prev]));
+    setReports((prev) => (exists ? prev.map((d) => (d.id === item.id ? savedItem : d)) : [savedItem, ...prev]));
     if (isCloudConnected) upsertRecordToCloud('reports', savedItem);
   };
 
   const handleDeleteReport = (id: string) => {
-    setReports(prev => prev.filter(d => d.id !== id));
+    setReports((prev) => prev.filter((d) => d.id !== id));
     if (isCloudConnected) deleteRecordFromCloud('reports', id);
   };
 
   const handleUpdateReportStatus = (id: string, status: ReportStatus, reviewNotes?: string) => {
-    const target = reports.find(d => d.id === id);
+    const target = reports.find((d) => d.id === id);
     if (!target) return;
     const updatedItem: ReportItem = {
       ...target,
       status,
       reviewNotes: reviewNotes !== undefined ? reviewNotes : target.reviewNotes,
-      updatedAt: new Date().toISOString()
+      updatedAt: new Date().toISOString(),
     };
-    setReports(prev => prev.map(d => (d.id === id ? updatedItem : d)));
+    setReports((prev) => prev.map((d) => (d.id === id ? updatedItem : d)));
     if (isCloudConnected) upsertRecordToCloud('reports', updatedItem);
   };
 
   // Learning Matrix Handlers
   const handleSaveLearning = (item: ProjectLearning) => {
-    const exists = learnings.some(l => l.id === item.id);
+    const exists = learnings.some((l) => l.id === item.id);
     const savedItem: ProjectLearning = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    const nextLearnings = exists ? learnings.map(l => l.id === item.id ? savedItem : l) : [savedItem, ...learnings];
-    setLearnings(nextLearnings);
+    setLearnings((prev) => (exists ? prev.map((l) => (l.id === item.id ? savedItem : l)) : [savedItem, ...prev]));
     if (isCloudConnected) {
       upsertRecordToCloud('learnings', savedItem);
-      syncPublicPortalAfterMutation({ learnings: nextLearnings });
     }
   };
 
   const handleDeleteLearning = (id: string) => {
-    const nextLearnings = learnings.filter(l => l.id !== id);
-    setLearnings(nextLearnings);
+    setLearnings((prev) => prev.filter((l) => l.id !== id));
     if (isCloudConnected) {
       deleteRecordFromCloud('learnings', id);
-      syncPublicPortalAfterMutation({ learnings: nextLearnings });
     }
   };
 
   // Publication Handlers: Knowledge Products
   const handleSaveKnowledgeProduct = (item: KnowledgeProduct) => {
-    const exists = knowledgeProducts.some(k => k.id === item.id);
+    const exists = knowledgeProducts.some((k) => k.id === item.id);
     const savedItem: KnowledgeProduct = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    const nextProducts = exists ? knowledgeProducts.map(k => k.id === item.id ? savedItem : k) : [savedItem, ...knowledgeProducts];
-    setKnowledgeProducts(nextProducts);
+    setKnowledgeProducts((prev) =>
+      exists ? prev.map((k) => (k.id === item.id ? savedItem : k)) : [savedItem, ...prev]
+    );
     if (isCloudConnected) {
       upsertRecordToCloud('knowledgeProducts', savedItem);
-      syncPublicPortalAfterMutation({ knowledgeProducts: nextProducts });
     }
   };
 
   const handleDeleteKnowledgeProduct = (id: string) => {
-    const nextProducts = knowledgeProducts.filter(k => k.id !== id);
-    setKnowledgeProducts(nextProducts);
+    setKnowledgeProducts((prev) => prev.filter((k) => k.id !== id));
     if (isCloudConnected) {
       deleteRecordFromCloud('knowledgeProducts', id);
-      syncPublicPortalAfterMutation({ knowledgeProducts: nextProducts });
     }
   };
 
   // Publication Handlers: Stories of Change
   const handleSaveStoryOfChange = (item: StoryOfChange) => {
-    const exists = storiesOfChange.some(s => s.id === item.id);
+    const exists = storiesOfChange.some((s) => s.id === item.id);
     const savedItem: StoryOfChange = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    const nextStories = exists ? storiesOfChange.map(s => s.id === item.id ? savedItem : s) : [savedItem, ...storiesOfChange];
-    setStoriesOfChange(nextStories);
+    setStoriesOfChange((prev) =>
+      exists ? prev.map((s) => (s.id === item.id ? savedItem : s)) : [savedItem, ...prev]
+    );
     if (isCloudConnected) {
       upsertRecordToCloud('storiesOfChange', savedItem);
-      syncPublicPortalAfterMutation({ storiesOfChange: nextStories });
     }
   };
 
   const handleDeleteStoryOfChange = (id: string) => {
-    const nextStories = storiesOfChange.filter(s => s.id !== id);
-    setStoriesOfChange(nextStories);
+    setStoriesOfChange((prev) => prev.filter((s) => s.id !== id));
     if (isCloudConnected) {
       deleteRecordFromCloud('storiesOfChange', id);
-      syncPublicPortalAfterMutation({ storiesOfChange: nextStories });
     }
   };
 
   // Publication Handlers: Media Coverage
   const handleSaveMediaCoverage = (item: MediaCoverage) => {
-    const exists = mediaCoverages.some(m => m.id === item.id);
+    const exists = mediaCoverages.some((m) => m.id === item.id);
     const savedItem: MediaCoverage = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    const nextMedia = exists ? mediaCoverages.map(m => m.id === item.id ? savedItem : m) : [savedItem, ...mediaCoverages];
-    setMediaCoverages(nextMedia);
+    setMediaCoverages((prev) =>
+      exists ? prev.map((m) => (m.id === item.id ? savedItem : m)) : [savedItem, ...prev]
+    );
     if (isCloudConnected) {
       upsertRecordToCloud('mediaCoverages', savedItem);
-      syncPublicPortalAfterMutation({ mediaCoverages: nextMedia });
     }
   };
 
   const handleDeleteMediaCoverage = (id: string) => {
-    const nextMedia = mediaCoverages.filter(m => m.id !== id);
-    setMediaCoverages(nextMedia);
+    setMediaCoverages((prev) => prev.filter((m) => m.id !== id));
     if (isCloudConnected) {
       deleteRecordFromCloud('mediaCoverages', id);
-      syncPublicPortalAfterMutation({ mediaCoverages: nextMedia });
     }
   };
 
   // User Management Handlers
   const handleAddUser = (newUser: UserAccount) => {
-    setUsers(prev => [newUser, ...prev]);
-    if (isCloudConnected) void upsertRecordToCloud('appUsers', newUser);
+    setUsers((prev) => [newUser, ...prev]);
+    if (isCloudConnected) upsertRecordToCloud('appUsers', newUser);
   };
 
   const handleUpdateUser = (updatedUser: UserAccount) => {
-    setUsers(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
-    if (isCloudConnected) void upsertRecordToCloud('appUsers', updatedUser);
-    if (userSession && (userSession.id === updatedUser.id || (userSession.username && userSession.username.toLowerCase() === updatedUser.username.toLowerCase()))) {
-      setUserSession(prev => prev ? {
-        ...prev,
-        id: updatedUser.id,
-        username: updatedUser.username,
-        name: updatedUser.fullName,
-        email: updatedUser.email,
-        role: updatedUser.role,
-        assignedProjectIds: updatedUser.assignedProjectIds && updatedUser.assignedProjectIds.length > 0 ? updatedUser.assignedProjectIds : ['all'],
-        avatarUrl: updatedUser.avatarUrl
-      } : prev);
-    }
+    setUsers((prev) =>
+      prev.some((u) => u.id === updatedUser.id)
+        ? prev.map((u) => (u.id === updatedUser.id ? updatedUser : u))
+        : [updatedUser, ...prev]
+    );
+    if (isCloudConnected) upsertRecordToCloud('appUsers', updatedUser);
   };
 
   const handleDeleteUser = (userId: string) => {
-    setUsers(prev => prev.filter(u => u.id !== userId));
-    if (isCloudConnected) void deleteRecordFromCloud('appUsers', userId);
+    setUsers((prev) => prev.filter((u) => u.id !== userId));
+    if (isCloudConnected) deleteRecordFromCloud('appUsers', userId);
   };
 
   // Error Report Handlers
   const handleAddErrorReport = (newReport: ErrorReport) => {
-    setErrorReports(prev => [newReport, ...prev]);
-    if (isCloudConnected) void upsertRecordToCloud('errorReports', newReport);
+    setErrorReports((prev) => [newReport, ...prev]);
+    if (isCloudConnected) upsertRecordToCloud('errorReports', newReport);
   };
 
   const handleUpdateErrorReport = (updatedReport: ErrorReport) => {
-    setErrorReports(prev => prev.map(r => r.id === updatedReport.id ? updatedReport : r));
-    if (isCloudConnected) void upsertRecordToCloud('errorReports', updatedReport);
+    setErrorReports((prev) => prev.map((r) => (r.id === updatedReport.id ? updatedReport : r)));
+    if (isCloudConnected) upsertRecordToCloud('errorReports', updatedReport);
   };
 
   const handleDeleteErrorReport = (reportId: string) => {
-    setErrorReports(prev => prev.filter(r => r.id !== reportId));
-    if (isCloudConnected) void deleteRecordFromCloud('errorReports', reportId);
+    setErrorReports((prev) => prev.filter((r) => r.id !== reportId));
+    if (isCloudConnected) deleteRecordFromCloud('errorReports', reportId);
   };
 
   // Accompanied Community Groups Handlers
   const handleAddAccompaniedGroup = (newGroup: AccompaniedGroup) => {
-    setAccompaniedGroups(prev => [newGroup, ...prev]);
-    if (isCloudConnected) void upsertRecordToCloud('accompaniedGroups', newGroup);
+    setAccompaniedGroups((prev) => [newGroup, ...prev]);
+    if (isCloudConnected) upsertRecordToCloud('accompaniedGroups', newGroup);
   };
 
   const handleUpdateAccompaniedGroup = (updatedGroup: AccompaniedGroup) => {
-    setAccompaniedGroups(prev => prev.map(g => g.id === updatedGroup.id ? updatedGroup : g));
-    if (isCloudConnected) void upsertRecordToCloud('accompaniedGroups', updatedGroup);
+    setAccompaniedGroups((prev) => prev.map((g) => (g.id === updatedGroup.id ? updatedGroup : g)));
+    if (isCloudConnected) upsertRecordToCloud('accompaniedGroups', updatedGroup);
   };
 
   const handleDeleteAccompaniedGroup = (groupId: string) => {
-    setAccompaniedGroups(prev => prev.filter(g => g.id !== groupId));
-    if (isCloudConnected) void deleteRecordFromCloud('accompaniedGroups', groupId);
+    setAccompaniedGroups((prev) => prev.filter((g) => g.id !== groupId));
+    if (isCloudConnected) deleteRecordFromCloud('accompaniedGroups', groupId);
   };
 
   const handleAddMembersToGroup = (groupId: string, newMembers: AccompaniedGroupMember[]) => {
-    const target = accompaniedGroups.find(g => g.id === groupId);
+    const target = accompaniedGroups.find((g) => g.id === groupId);
     if (!target) return;
-    const existingIds = new Set(target.members.map(m => m.beneficiaryId));
-    const filteredNew = newMembers.filter(m => !existingIds.has(m.beneficiaryId));
+    const existingIds = new Set(target.members.map((m) => m.beneficiaryId));
+    const filteredNew = newMembers.filter((m) => !existingIds.has(m.beneficiaryId));
     const updatedGroup: AccompaniedGroup = {
       ...target,
       members: [...target.members, ...filteredNew],
-      updatedAt: new Date().toISOString().slice(0, 10)
+      updatedAt: new Date().toISOString().slice(0, 10),
     };
-    setAccompaniedGroups(prev => prev.map(g => (g.id === groupId ? updatedGroup : g)));
-    if (isCloudConnected) void upsertRecordToCloud('accompaniedGroups', updatedGroup);
+    setAccompaniedGroups((prev) => prev.map((g) => (g.id === groupId ? updatedGroup : g)));
+    if (isCloudConnected) upsertRecordToCloud('accompaniedGroups', updatedGroup);
   };
 
   const handleRemoveMemberFromGroup = (groupId: string, beneficiaryId: string) => {
-    const target = accompaniedGroups.find(g => g.id === groupId);
+    const target = accompaniedGroups.find((g) => g.id === groupId);
     if (!target) return;
     const updatedGroup: AccompaniedGroup = {
       ...target,
-      members: target.members.filter(m => m.beneficiaryId !== beneficiaryId),
-      updatedAt: new Date().toISOString().slice(0, 10)
+      members: target.members.filter((m) => m.beneficiaryId !== beneficiaryId),
+      updatedAt: new Date().toISOString().slice(0, 10),
     };
-    setAccompaniedGroups(prev => prev.map(g => (g.id === groupId ? updatedGroup : g)));
-    if (isCloudConnected) void upsertRecordToCloud('accompaniedGroups', updatedGroup);
+    setAccompaniedGroups((prev) => prev.map((g) => (g.id === groupId ? updatedGroup : g)));
+    if (isCloudConnected) upsertRecordToCloud('accompaniedGroups', updatedGroup);
   };
 
   const handleUpdateMemberRole = (groupId: string, beneficiaryId: string, newRole: string) => {
-    const target = accompaniedGroups.find(g => g.id === groupId);
+    const target = accompaniedGroups.find((g) => g.id === groupId);
     if (!target) return;
     const updatedGroup: AccompaniedGroup = {
       ...target,
-      members: target.members.map(m => m.beneficiaryId === beneficiaryId ? { ...m, roleInGroup: newRole } : m),
-      updatedAt: new Date().toISOString().slice(0, 10)
+      members: target.members.map((m) => (m.beneficiaryId === beneficiaryId ? { ...m, roleInGroup: newRole } : m)),
+      updatedAt: new Date().toISOString().slice(0, 10),
     };
-    setAccompaniedGroups(prev => prev.map(g => (g.id === groupId ? updatedGroup : g)));
-    if (isCloudConnected) void upsertRecordToCloud('accompaniedGroups', updatedGroup);
+    setAccompaniedGroups((prev) => prev.map((g) => (g.id === groupId ? updatedGroup : g)));
+    if (isCloudConnected) upsertRecordToCloud('accompaniedGroups', updatedGroup);
   };
 
   // Projects sorted by Start Date & Year
@@ -1249,47 +1167,27 @@ export default function App() {
     return userSession.role === 'Super Admin' || (userSession.assignedProjectIds && userSession.assignedProjectIds.includes('all'));
   }, [userSession]);
 
-  const currentUserAccount = useMemo(() => {
+  const currentUserAccount = useMemo<UserAccount | null>(() => {
     if (!userSession) return null;
-    return users.find(
-      u => (userSession.id && u.id === userSession.id) ||
-           (userSession.username && u.username.toLowerCase() === userSession.username.toLowerCase())
-    ) || null;
+    const matched = users.find(
+      (u) =>
+        (userSession.id && u.id === userSession.id) ||
+        (userSession.email && u.email.toLowerCase() === userSession.email.toLowerCase()) ||
+        (userSession.username && u.username.toLowerCase() === userSession.username.toLowerCase())
+    );
+    if (matched) return matched;
+    return {
+      id: userSession.id,
+      username: userSession.username,
+      fullName: userSession.name,
+      email: userSession.email,
+      role: userSession.role,
+      assignedProjectIds: userSession.assignedProjectIds || ['all'],
+      status: 'Aktif',
+      avatarUrl: userSession.avatarUrl,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
   }, [users, userSession]);
-
-  // Keep active userSession in sync if account details change from another device via cloud database
-  useEffect(() => {
-    if (!userSession || !currentUserAccount) return;
-    const nextProjects =
-      currentUserAccount.assignedProjectIds && currentUserAccount.assignedProjectIds.length > 0
-        ? currentUserAccount.assignedProjectIds
-        : ['all'];
-    const projectsChanged =
-      JSON.stringify(userSession.assignedProjectIds || []) !== JSON.stringify(nextProjects);
-    if (
-      userSession.name !== currentUserAccount.fullName ||
-      userSession.email !== currentUserAccount.email ||
-      userSession.username !== currentUserAccount.username ||
-      userSession.role !== currentUserAccount.role ||
-      userSession.avatarUrl !== currentUserAccount.avatarUrl ||
-      projectsChanged
-    ) {
-      setUserSession(prev =>
-        prev
-          ? {
-              ...prev,
-              id: currentUserAccount.id,
-              username: currentUserAccount.username,
-              name: currentUserAccount.fullName,
-              email: currentUserAccount.email,
-              role: currentUserAccount.role,
-              assignedProjectIds: nextProjects,
-              avatarUrl: currentUserAccount.avatarUrl,
-            }
-          : prev
-      );
-    }
-  }, [currentUserAccount, userSession]);
 
   const isAdmin = userSession?.role === 'Super Admin' || userSession?.role === 'Admin';
   const canEdit = isAdmin || userSession?.role === 'Staff M&E' || userSession?.role === 'Field Coordinator';
@@ -1298,11 +1196,11 @@ export default function App() {
   const accessibleProjects = useMemo(() => {
     if (!userSession) return sortedProjects;
     if (canAccessAllProjects) return sortedProjects;
-    return sortedProjects.filter(p => userSession.assignedProjectIds?.includes(p.id));
+    return sortedProjects.filter((p) => userSession.assignedProjectIds?.includes(p.id));
   }, [sortedProjects, userSession, canAccessAllProjects]);
 
   const accessibleProjectIds = useMemo(() => {
-    return accessibleProjects.map(p => p.id);
+    return accessibleProjects.map((p) => p.id);
   }, [accessibleProjects]);
 
   // Ensure selectedProjectId is always valid for the active user session
@@ -1324,41 +1222,42 @@ export default function App() {
   // Filter project-specific data when assigned to specific projects
   const userAccessibleAttendances = useMemo(() => {
     if (canAccessAllProjects) return attendances;
-    return attendances.filter(att => accessibleProjectIds.includes(att.projectId));
+    return attendances.filter((att) => accessibleProjectIds.includes(att.projectId));
   }, [attendances, canAccessAllProjects, accessibleProjectIds]);
 
   const userAccessibleBeneficiaries = useMemo(() => {
     if (canAccessAllProjects) return beneficiaries;
-    const attendedBeneficiaryIds = new Set(userAccessibleAttendances.map(a => a.beneficiaryId));
-    return beneficiaries.filter(b => 
-      (b.registeredProjectId && accessibleProjectIds.includes(b.registeredProjectId)) ||
-      attendedBeneficiaryIds.has(b.id)
+    const attendedBeneficiaryIds = new Set(userAccessibleAttendances.map((a) => a.beneficiaryId));
+    return beneficiaries.filter(
+      (b) =>
+        (b.registeredProjectId && accessibleProjectIds.includes(b.registeredProjectId)) ||
+        attendedBeneficiaryIds.has(b.id)
     );
   }, [beneficiaries, canAccessAllProjects, accessibleProjectIds, userAccessibleAttendances]);
 
   const userAccessibleReports = useMemo(() => {
     if (canAccessAllProjects) return reports;
-    return reports.filter(r => !r.projectId || r.projectId === 'all' || accessibleProjectIds.includes(r.projectId));
+    return reports.filter((r) => !r.projectId || r.projectId === 'all' || accessibleProjectIds.includes(r.projectId));
   }, [reports, canAccessAllProjects, accessibleProjectIds]);
 
   const userAccessibleLearnings = useMemo(() => {
     if (canAccessAllProjects) return learnings;
-    return learnings.filter(l => !l.projectId || l.projectId === 'all' || accessibleProjectIds.includes(l.projectId));
+    return learnings.filter((l) => !l.projectId || l.projectId === 'all' || accessibleProjectIds.includes(l.projectId));
   }, [learnings, canAccessAllProjects, accessibleProjectIds]);
 
   const userAccessibleKnowledgeProducts = useMemo(() => {
     if (canAccessAllProjects) return knowledgeProducts;
-    return knowledgeProducts.filter(k => !k.projectId || k.projectId === 'all' || accessibleProjectIds.includes(k.projectId));
+    return knowledgeProducts.filter((k) => !k.projectId || k.projectId === 'all' || accessibleProjectIds.includes(k.projectId));
   }, [knowledgeProducts, canAccessAllProjects, accessibleProjectIds]);
 
   const userAccessibleStories = useMemo(() => {
     if (canAccessAllProjects) return storiesOfChange;
-    return storiesOfChange.filter(s => !s.projectId || s.projectId === 'all' || accessibleProjectIds.includes(s.projectId));
+    return storiesOfChange.filter((s) => !s.projectId || s.projectId === 'all' || accessibleProjectIds.includes(s.projectId));
   }, [storiesOfChange, canAccessAllProjects, accessibleProjectIds]);
 
   const userAccessibleMedia = useMemo(() => {
     if (canAccessAllProjects) return mediaCoverages;
-    return mediaCoverages.filter(m => !m.projectId || m.projectId === 'all' || accessibleProjectIds.includes(m.projectId));
+    return mediaCoverages.filter((m) => !m.projectId || m.projectId === 'all' || accessibleProjectIds.includes(m.projectId));
   }, [mediaCoverages, canAccessAllProjects, accessibleProjectIds]);
 
   // MoV Handlers
@@ -1369,22 +1268,22 @@ export default function App() {
     doc: MoVDocument,
     indicatorId?: string
   ) => {
-    updateProjectAndSync(projectId, p => {
+    updateProjectAndSync(projectId, (p) => {
       const appendToInd = (ind: Indicator): Indicator => {
         const existingDocs = ind.movDocuments || [];
         return {
           ...ind,
           movDocuments: [doc, ...existingDocs],
-          lastUpdated: new Date().toISOString().split('T')[0]
+          lastUpdated: new Date().toISOString().split('T')[0],
         };
       };
 
       if (targetLevel === 'goal') {
-        const targetInd = p.goalIndicators?.find(ind => indicatorId ? ind.id === indicatorId : true);
+        const targetInd = p.goalIndicators?.find((ind) => (indicatorId ? ind.id === indicatorId : true));
         if (targetInd) {
           return {
             ...p,
-            goalIndicators: p.goalIndicators?.map(ind => ind.id === targetInd.id ? appendToInd(ind) : ind)
+            goalIndicators: p.goalIndicators?.map((ind) => (ind.id === targetInd.id ? appendToInd(ind) : ind)),
           };
         } else {
           const newGoalInd: Indicator = {
@@ -1402,11 +1301,11 @@ export default function App() {
             movDocuments: [doc],
             frequency: 'Annual',
             status: 'Tercapai',
-            lastUpdated: new Date().toISOString().split('T')[0]
+            lastUpdated: new Date().toISOString().split('T')[0],
           };
           return {
             ...p,
-            goalIndicators: [...(p.goalIndicators || []), newGoalInd]
+            goalIndicators: [...(p.goalIndicators || []), newGoalInd],
           };
         }
       }
@@ -1414,13 +1313,13 @@ export default function App() {
       if (targetLevel === 'outcome') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => {
+          outcomes: p.outcomes.map((oc) => {
             if (oc.id !== targetId && p.outcomes.length > 1) return oc;
             if (oc.indicators && oc.indicators.length > 0) {
-              const targetInd = oc.indicators.find(ind => indicatorId ? ind.id === indicatorId : true) || oc.indicators[0];
+              const targetInd = oc.indicators.find((ind) => (indicatorId ? ind.id === indicatorId : true)) || oc.indicators[0];
               return {
                 ...oc,
-                indicators: oc.indicators.map(ind => ind.id === targetInd.id ? appendToInd(ind) : ind)
+                indicators: oc.indicators.map((ind) => (ind.id === targetInd.id ? appendToInd(ind) : ind)),
               };
             } else {
               const newOcInd: Indicator = {
@@ -1438,29 +1337,29 @@ export default function App() {
                 movDocuments: [doc],
                 frequency: 'Mid Year',
                 status: 'Tercapai',
-                lastUpdated: new Date().toISOString().split('T')[0]
+                lastUpdated: new Date().toISOString().split('T')[0],
               };
               return {
                 ...oc,
-                indicators: [newOcInd]
+                indicators: [newOcInd],
               };
             }
-          })
+          }),
         };
       }
 
       if (targetLevel === 'output') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => ({
+          outcomes: p.outcomes.map((oc) => ({
             ...oc,
-            outputs: oc.outputs.map(op => {
+            outputs: oc.outputs.map((op) => {
               if (op.id !== targetId) return op;
               if (op.indicators && op.indicators.length > 0) {
-                const targetInd = op.indicators.find(ind => indicatorId ? ind.id === indicatorId : true) || op.indicators[0];
+                const targetInd = op.indicators.find((ind) => (indicatorId ? ind.id === indicatorId : true)) || op.indicators[0];
                 return {
                   ...op,
-                  indicators: op.indicators.map(ind => ind.id === targetInd.id ? appendToInd(ind) : ind)
+                  indicators: op.indicators.map((ind) => (ind.id === targetInd.id ? appendToInd(ind) : ind)),
                 };
               } else {
                 const newOpInd: Indicator = {
@@ -1478,32 +1377,32 @@ export default function App() {
                   movDocuments: [doc],
                   frequency: 'Kuartal',
                   status: 'Tercapai',
-                  lastUpdated: new Date().toISOString().split('T')[0]
+                  lastUpdated: new Date().toISOString().split('T')[0],
                 };
                 return {
                   ...op,
-                  indicators: [newOpInd]
+                  indicators: [newOpInd],
                 };
               }
-            })
-          }))
+            }),
+          })),
         };
       }
 
       if (targetLevel === 'activity') {
         return {
           ...p,
-          outcomes: p.outcomes.map(oc => ({
+          outcomes: p.outcomes.map((oc) => ({
             ...oc,
-            outputs: oc.outputs.map(op => ({
+            outputs: oc.outputs.map((op) => ({
               ...op,
-              activities: op.activities.map(act => {
+              activities: op.activities.map((act) => {
                 if (act.id !== targetId) return act;
                 if (act.indicators && act.indicators.length > 0) {
-                  const targetInd = act.indicators.find(ind => indicatorId ? ind.id === indicatorId : true) || act.indicators[0];
+                  const targetInd = act.indicators.find((ind) => (indicatorId ? ind.id === indicatorId : true)) || act.indicators[0];
                   return {
                     ...act,
-                    indicators: act.indicators.map(ind => ind.id === targetInd.id ? appendToInd(ind) : ind)
+                    indicators: act.indicators.map((ind) => (ind.id === targetInd.id ? appendToInd(ind) : ind)),
                   };
                 } else {
                   const newActInd: Indicator = {
@@ -1521,16 +1420,16 @@ export default function App() {
                     movDocuments: [doc],
                     frequency: 'Akhir Proyek',
                     status: 'Tercapai',
-                    lastUpdated: new Date().toISOString().split('T')[0]
+                    lastUpdated: new Date().toISOString().split('T')[0],
                   };
                   return {
                     ...act,
-                    indicators: [newActInd]
+                    indicators: [newActInd],
                   };
                 }
-              })
-            }))
-          }))
+              }),
+            })),
+          })),
         };
       }
 
@@ -1540,37 +1439,37 @@ export default function App() {
 
   const handleDeleteMoVDocument = (projectId: string, docId: string) => {
     const changedProjects: Project[] = [];
-    const nextProjects = projects.map(p => {
+    const nextProjects = projects.map((p) => {
       if (projectId && projectId !== 'all' && p.id !== projectId) {
         return p;
       }
 
       let modified = false;
       const filterDocs = (ind: Indicator): Indicator => {
-        const hasDoc = ind.movDocuments?.some(d => d.id === docId);
-        const hasHistoryDoc = ind.progressHistory?.some(h => h.movDocuments?.some(d => d.id === docId));
+        const hasDoc = ind.movDocuments?.some((d) => d.id === docId);
+        const hasHistoryDoc = ind.progressHistory?.some((h) => h.movDocuments?.some((d) => d.id === docId));
         if (!hasDoc && !hasHistoryDoc) return ind;
         modified = true;
 
         return {
           ...ind,
-          movDocuments: ind.movDocuments ? ind.movDocuments.filter(d => d.id !== docId) : [],
-          progressHistory: ind.progressHistory?.map(log => ({
+          movDocuments: ind.movDocuments ? ind.movDocuments.filter((d) => d.id !== docId) : [],
+          progressHistory: ind.progressHistory?.map((log) => ({
             ...log,
-            movDocuments: log.movDocuments ? log.movDocuments.filter(d => d.id !== docId) : []
+            movDocuments: log.movDocuments ? log.movDocuments.filter((d) => d.id !== docId) : [],
           })),
-          lastUpdated: new Date().toISOString().split('T')[0]
+          lastUpdated: new Date().toISOString().split('T')[0],
         };
       };
 
-      const updatedGoalInds = p.goalIndicators?.map(ind => filterDocs(ind));
+      const updatedGoalInds = p.goalIndicators?.map((ind) => filterDocs(ind));
 
-      const updatedOutcomes = p.outcomes.map(oc => {
-        const ocInds = oc.indicators?.map(ind => filterDocs(ind));
-        const updatedOutputs = oc.outputs?.map(op => {
-          const opInds = op.indicators?.map(ind => filterDocs(ind));
-          const updatedActivities = op.activities?.map(act => {
-            const actInds = act.indicators?.map(ind => filterDocs(ind));
+      const updatedOutcomes = p.outcomes.map((oc) => {
+        const ocInds = oc.indicators?.map((ind) => filterDocs(ind));
+        const updatedOutputs = oc.outputs?.map((op) => {
+          const opInds = op.indicators?.map((ind) => filterDocs(ind));
+          const updatedActivities = op.activities?.map((act) => {
+            const actInds = act.indicators?.map((ind) => filterDocs(ind));
             return { ...act, indicators: actInds || [] };
           });
           return { ...op, indicators: opInds, activities: updatedActivities };
@@ -1581,7 +1480,7 @@ export default function App() {
       const updatedProj = {
         ...p,
         goalIndicators: updatedGoalInds,
-        outcomes: updatedOutcomes
+        outcomes: updatedOutcomes,
       };
       if (modified) changedProjects.push(updatedProj);
       return updatedProj;
@@ -1590,86 +1489,66 @@ export default function App() {
     setProjects(nextProjects);
     if (isCloudConnected && changedProjects.length > 0) {
       batchUpsertRecordsToCloud('projects', changedProjects);
-      syncPublicPortalAfterMutation({ projects: nextProjects });
     }
   };
 
-  // If in Public Visitor Mode, render strictly from Firebase Firestore real-time snapshot (or authenticated live state)
-  if (viewMode === 'public') {
-    const waitingForPublicDb = isCloudConnected ? !workspaceSyncedOnce : !publicSnapshotLoaded;
-    if (waitingForPublicDb) {
-      return (
-        <div className="min-h-screen bg-[#FFFBF7] flex items-center justify-center p-4">
-          <div className="bg-white border border-orange-100 rounded-2xl shadow-lg px-6 py-5 flex items-center gap-3">
-            <div className="w-5 h-5 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
-            <span className="text-sm font-semibold text-slate-700">Memuat data platform...</span>
-          </div>
-        </div>
-      );
-    }
-
-    const publicProjects = isCloudConnected
-      ? sortedProjects
-      : [...(publicSnapshot?.projects || [])].sort(
-          (a, b) => (new Date(a.startDate || '').getTime() || 0) - (new Date(b.startDate || '').getTime() || 0)
-        );
-    return (
-      <PublicHomePage
-        projects={publicProjects}
-        beneficiaries={isCloudConnected ? beneficiaries : (publicSnapshot?.beneficiaries || [])}
-        attendances={isCloudConnected ? attendances : (publicSnapshot?.attendances || [])}
-        knowledgeProducts={isCloudConnected ? knowledgeProducts : (publicSnapshot?.knowledgeProducts || [])}
-        storiesOfChange={isCloudConnected ? storiesOfChange : (publicSnapshot?.storiesOfChange || [])}
-        mediaCoverages={isCloudConnected ? mediaCoverages : (publicSnapshot?.mediaCoverages || [])}
-        learnings={isCloudConnected ? learnings : (publicSnapshot?.learnings || [])}
-        onGoToAdmin={() => setViewMode('admin')}
-      />
-    );
-  }
-
-  // Wait briefly for Auth & workspace loading before rendering Admin screens
+  // Wait briefly for Auth & real-time workspace synchronization
   if (!authChecked || (isCloudConnected && !workspaceSyncedOnce)) {
     return (
       <div className="min-h-screen bg-[#FFFBF7] flex items-center justify-center p-4">
         <div className="bg-white border border-orange-100 rounded-2xl shadow-lg px-6 py-5 flex items-center gap-3">
           <div className="w-5 h-5 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm font-semibold text-slate-700">Menyiapkan sesi sistem...</span>
+          <span className="text-sm font-semibold text-slate-700">Menyiapkan data cloud real-time...</span>
         </div>
       </div>
     );
   }
 
-  // Strictly require active cloud auth connection AND valid logged-in session to enter Admin Dashboard
+  // Handle accounts marked disabled/locked in UserManagement
+  if (isCloudConnected && disabledStatus) {
+    return (
+      <div className="min-h-screen bg-[#FFFBF7] flex items-center justify-center p-4">
+        <div className="bg-white border border-rose-200 rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4 text-center">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-slate-900">Akses Akun {disabledStatus}</h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Akun Anda ({firebaseUser?.email}) berstatus <strong>{disabledStatus}</strong>. Hubungi Super Admin atau masuk menggunakan akun Google lainnya.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="w-full py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-2 transition"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Keluar & Ganti Akun</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Require active verified Firebase Google Auth session before entering the Dashboard & Nav Bar
   if (!isCloudConnected || !userSession || !userSession.isLoggedIn) {
     return (
-      <LoginPage 
-        users={users}
-        projects={sortedProjects}
-        onLogin={handleLogin} 
-        onResetPassword={(userId, newPassword) => {
-          const updatedUsers = users.map(u => u.id === userId ? { ...u, password: newPassword } : u);
-          setUsers(updatedUsers);
-          if (isCloudConnected) {
-            const target = updatedUsers.find(u => u.id === userId);
-            if (target) void upsertRecordToCloud('appUsers', target);
-          }
-        }}
-        onBackToPublic={() => setViewMode('public')}
-        firebaseUser={firebaseUser ? { email: firebaseUser.email, uid: firebaseUser.uid } : null}
-        firebaseError={firebaseError}
-        onConnectAndFetchUsers={handleConnectAndFetchUsers}
+      <LoginPage
+        onSignInWithGoogle={handleSignInWithGoogle}
+        isConnecting={isSigningIn}
+        errorMessage={firebaseAuthError?.message ?? firebaseError}
+        errorCode={firebaseAuthError?.code ?? null}
       />
     );
   }
 
-  // If user is logged in to Admin workspace, display the Admin Dashboard Layout
   return (
     <AdminLayout
       currentTab={currentTab}
       setCurrentTab={setCurrentTab}
       userSession={userSession}
-      onLogout={handleLogout}
-      onGoToPublic={() => setViewMode('public')}
+      onLogout={() => void handleLogout()}
       projects={accessibleProjects}
       selectedProjectId={selectedProjectId}
       setSelectedProjectId={setSelectedProjectId}
@@ -1691,6 +1570,21 @@ export default function App() {
       firebaseUser={firebaseUser ? { email: firebaseUser.email, uid: firebaseUser.uid } : null}
       firebaseSyncing={firebaseSyncing}
     >
+      {firebaseError && (
+        <div className="mb-4 p-3.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2.5 text-rose-900 text-xs">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+          <p className="flex-1 font-medium leading-relaxed">{firebaseError}</p>
+          <button
+            type="button"
+            onClick={() => setFirebaseError(null)}
+            className="text-rose-500 hover:text-rose-700 p-0.5 rounded"
+            aria-label="Tutup pesan kesalahan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Dynamic View by Selected Tab */}
       {currentTab === 'dashboard' && (
         <DashboardOverview
