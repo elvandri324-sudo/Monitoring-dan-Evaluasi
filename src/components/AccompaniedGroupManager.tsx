@@ -62,8 +62,14 @@ interface AccompaniedGroupManagerProps {
   onNavigateToBeneficiary?: (benId: string) => void;
 }
 
+const LEGACY_OPS_TYPE = 'OPS (Organisasi Pengelola Sarana / Sanitasi)';
+const CURRENT_OPS_TYPE: AccompaniedGroupType = 'OPS (Organisasi Pengelola Sampah)';
+
+const normalizeGroupType = (type: string): string =>
+  type === LEGACY_OPS_TYPE ? CURRENT_OPS_TYPE : type;
+
 const GROUP_TYPES: AccompaniedGroupType[] = [
-  'OPS (Organisasi Pengelola Sarana / Sanitasi)',
+  'OPS (Organisasi Pengelola Sampah)',
   'POKJA (Kelompok Kerja)',
   'KADER Perubahan Perilaku (SBCC / Higiene)',
   'TPS3R (Tempat Pengolahan Sampah 3R)',
@@ -156,7 +162,7 @@ export default function AccompaniedGroupManager({
         return false;
       }
       // Filter type
-      if (filterType !== 'all' && g.type !== filterType) {
+      if (filterType !== 'all' && normalizeGroupType(g.type) !== filterType) {
         return false;
       }
       // Filter status
@@ -175,7 +181,7 @@ export default function AccompaniedGroupManager({
         const matchLeader = (g.leaderName || '').toLowerCase().includes(query);
         const matchVillage = g.village.toLowerCase().includes(query);
         const matchFocus = (g.focusArea || '').toLowerCase().includes(query);
-        const matchType = g.type.toLowerCase().includes(query);
+        const matchType = normalizeGroupType(g.type).toLowerCase().includes(query);
         
         // Search in member names too!
         const matchMember = g.members.some(m => {
@@ -222,7 +228,8 @@ export default function AccompaniedGroupManager({
     // Type breakdown count
     const typeCounts: Record<string, number> = {};
     filteredGroups.forEach(g => {
-      typeCounts[g.type] = (typeCounts[g.type] || 0) + 1;
+      const normalized = normalizeGroupType(g.type);
+      typeCounts[normalized] = (typeCounts[normalized] || 0) + 1;
     });
 
     return {
@@ -527,7 +534,7 @@ export default function AccompaniedGroupManager({
         {GROUP_TYPES.map(gt => {
           const badge = getTypeBadge(gt);
           const Icon = badge.icon;
-          const count = groups.filter(g => g.type === gt).length;
+          const count = groups.filter(g => normalizeGroupType(g.type) === gt).length;
           if (count === 0 && filterType !== gt) return null;
 
           return (
@@ -962,7 +969,7 @@ export default function AccompaniedGroupManager({
                     {activeGroupForMembers.code}
                   </span>
                   <span className="text-xs text-orange-50 font-medium">
-                    {activeGroupForMembers.type}
+                    {normalizeGroupType(activeGroupForMembers.type)}
                   </span>
                 </div>
                 <h3 className="text-lg font-bold text-white mt-1">
@@ -1223,7 +1230,7 @@ export default function AccompaniedGroupManager({
                   {detailGroup.code}
                 </span>
                 <h3 className="text-lg font-bold text-white mt-1">{detailGroup.name}</h3>
-                <p className="text-xs text-orange-50 mt-0.5">{detailGroup.type}</p>
+                <p className="text-xs text-orange-50 mt-0.5">{normalizeGroupType(detailGroup.type)}</p>
               </div>
               <button
                 onClick={() => setDetailGroup(null)}
@@ -1708,7 +1715,7 @@ function GroupFormModal({
   const [projectId, setProjectId] = useState(editingGroup?.projectId || (projects[0]?.id || 'all'));
   const [code, setCode] = useState(editingGroup?.code || '');
   const [name, setName] = useState(editingGroup?.name || '');
-  const [type, setType] = useState<AccompaniedGroupType | string>(editingGroup?.type || 'OPS (Organisasi Pengelola Sarana / Sanitasi)');
+  const [type, setType] = useState<AccompaniedGroupType | string>(normalizeGroupType(editingGroup?.type || CURRENT_OPS_TYPE));
   const [province, setProvince] = useState(editingGroup?.province || 'Kalimantan Barat');
   const [regency, setRegency] = useState(editingGroup?.regency || 'Kabupaten Landak');
   const [district, setDistrict] = useState(editingGroup?.district || '');

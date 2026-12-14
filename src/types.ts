@@ -533,7 +533,7 @@ export interface ErrorReport {
 // KELOMPOK / KOMUNITAS DAMPINGAN (ACCOMPANIED GROUPS)
 // ==========================================
 export type AccompaniedGroupType = 
-  | 'OPS (Organisasi Pengelola Sarana / Sanitasi)'
+  | 'OPS (Organisasi Pengelola Sampah)'
   | 'POKJA (Kelompok Kerja)'
   | 'KADER Perubahan Perilaku (SBCC / Higiene)'
   | 'TPS3R (Tempat Pengolahan Sampah 3R)'

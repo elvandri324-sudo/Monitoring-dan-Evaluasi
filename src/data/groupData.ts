@@ -6,7 +6,7 @@ export const INITIAL_ACCOMPANIED_GROUPS: AccompaniedGroup[] = [
     projectId: 'proj-01',
     code: 'OPS-MHL-01',
     name: 'OPS Tirta & Sanitasi Lestari Menjalin',
-    type: 'OPS (Organisasi Pengelola Sarana / Sanitasi)',
+    type: 'OPS (Organisasi Pengelola Sampah)',
     province: 'Kalimantan Barat',
     regency: 'Kabupaten Landak',
     district: 'Kecamatan Menjalin',
