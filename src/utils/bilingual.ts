@@ -21,6 +21,7 @@ export const formatAgeGroup = (ageGroup: AgeGroup | string, lang: Language): str
       case '65+': return '65+ Yrs (Elderly)';
       // legacy fallback
       case '0-14': return '0-14 Yrs (Children)';
+      case '15-24': return '15-24 Yrs (Youth)';
       case '25-64': return '25-64 Yrs (Adults)';
       default: return ageGroup;
     }
@@ -35,6 +36,7 @@ export const formatAgeGroup = (ageGroup: AgeGroup | string, lang: Language): str
     case '65+': return '65+ Thn (Lansia)';
     // legacy fallback
     case '0-14': return '0-14 Thn (Anak)';
+    case '15-24': return '15-24 Thn (Pemuda)';
     case '25-64': return '25-64 Thn (Dewasa)';
     default: return ageGroup;
   }

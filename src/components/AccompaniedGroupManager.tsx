@@ -45,6 +45,7 @@ import {
 } from '../types';
 import { useLanguage } from '../context/LanguageContext';
 import { exportAccompaniedGroupsToXLSX } from '../utils/exportXlsx';
+import { formatAgeGroup, formatGender } from '../utils/bilingual';
 
 interface AccompaniedGroupManagerProps {
   groups: AccompaniedGroup[];
@@ -1036,7 +1037,7 @@ export default function AccompaniedGroupManager({
                       <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-bold uppercase tracking-wider text-[11px]">
                         <th className="p-3">No</th>
                         <th className="p-3">Nama Lengkap & NIK</th>
-                        <th className="p-3">Gender & Usia</th>
+                        <th className="p-3">Gender & Rentang Usia</th>
                         <th className="p-3">Desa / Domisili</th>
                         <th className="p-3">Status Inklusi / GESI</th>
                         <th className="p-3">Peran dalam Kelompok</th>
@@ -1072,7 +1073,7 @@ export default function AccompaniedGroupManager({
                                   }`}>
                                     {ben.gender}
                                   </span>
-                                  <p className="text-[10px] text-slate-500">{ben.age} tahun ({ben.ageGroup})</p>
+                                  <p className="text-[10px] text-slate-500">{formatAgeGroup(ben.ageGroup, language)}</p>
                                 </div>
                               ) : '-'}
                             </td>
@@ -1318,7 +1319,7 @@ export default function AccompaniedGroupManager({
                     <thead>
                       <tr className="bg-orange-50/60 border-b border-orange-100 text-orange-900 font-bold uppercase tracking-wider text-[10px]">
                         <th className="p-2.5">Nama Anggota</th>
-                        <th className="p-2.5">Gender / Usia</th>
+                        <th className="p-2.5">Gender / Rentang Usia</th>
                         <th className="p-2.5">Status GESI / IPLC</th>
                         <th className="p-2.5">Peran</th>
                       </tr>
@@ -1333,7 +1334,7 @@ export default function AccompaniedGroupManager({
                               {ben && <p className="text-[10px] font-mono text-slate-400">{ben.nikOrIdentifier}</p>}
                             </td>
                             <td className="p-2.5">
-                              {ben ? `${ben.gender} • ${ben.age} th` : '-'}
+                              {ben ? `${formatGender(ben.gender, language)} • ${formatAgeGroup(ben.ageGroup, language)}` : '-'}
                             </td>
                             <td className="p-2.5">
                               {ben?.hasDisability && (
@@ -1628,7 +1629,7 @@ function MemberPickerModal({
                         <p className="font-bold text-slate-900 truncate">{ben.fullName}</p>
                         <p className="text-[10px] font-mono text-slate-400">{ben.nikOrIdentifier}</p>
                         <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-                          📍 {ben.village}, {ben.regency} • {ben.age} th
+                          📍 {ben.village}, {ben.regency} • {formatAgeGroup(ben.ageGroup, language)}
                         </p>
                         <div className="flex flex-wrap items-center gap-1 mt-1.5">
                           <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${

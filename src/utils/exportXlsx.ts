@@ -669,7 +669,6 @@ export function exportAccompaniedGroupsToXLSX(
         'NIK / Identitas': ben ? ben.nikOrIdentifier : '-',
         'Nama Anggota': ben ? ben.fullName : '(Data Belum Terdaftar)',
         'Jenis Kelamin': ben ? ben.gender : '-',
-        'Usia': ben ? ben.age : '-',
         'Rentang Usia': ben ? ben.ageGroup : '-',
         'Penyandang Disabilitas': ben ? (ben.hasDisability ? `Ya (${ben.disabilityType || 'Disabilitas'})` : 'Tidak') : '-',
         'Status IPLC': ben ? ben.iplcStatus : '-',
@@ -687,7 +686,7 @@ export function exportAccompaniedGroupsToXLSX(
   ws2['!cols'] = [
     { wch: 6 }, { wch: 16 }, { wch: 35 }, { wch: 28 }, { wch: 18 },
     { wch: 22 }, { wch: 16 }, { wch: 20 }, { wch: 28 }, { wch: 14 },
-    { wch: 8 }, { wch: 12 }, { wch: 24 }, { wch: 25 }, { wch: 25 },
+    { wch: 16 }, { wch: 24 }, { wch: 25 }, { wch: 25 },
     { wch: 18 }, { wch: 24 }, { wch: 16 }, { wch: 16 }, { wch: 30 }
   ];
   XLSX.utils.book_append_sheet(wb, ws2, 'Daftar Anggota Kelompok');

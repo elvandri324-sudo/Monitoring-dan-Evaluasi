@@ -565,7 +565,7 @@ export default function ActivityManager({
                     <thead>
                       <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
                         <th className="py-2.5 px-3">{isId ? 'Nama & NIK' : 'Name & ID'}</th>
-                        <th className="py-2.5 px-2">{isId ? 'Gender & Usia' : 'Gender & Age'}</th>
+                        <th className="py-2.5 px-2">{isId ? 'Gender & Rentang Usia' : 'Gender & Age Range'}</th>
                         <th className="py-2.5 px-2">{isId ? 'Disabilitas' : 'Disability'}</th>
                         <th className="py-2.5 px-2">{isId ? 'Status IPLC' : 'IPLC Status'}</th>
                         <th className="py-2.5 px-2">{isId ? 'Frekuensi Partisipasi' : 'Participation Count'}</th>
@@ -588,8 +588,8 @@ export default function ActivityManager({
                               }`}>
                                 {formatGender(beneficiary.gender, language)}
                               </span>
-                              <span className="ml-1 text-[11px] text-slate-500">
-                                {beneficiary.age} {isId ? 'thn' : 'yo'} ({formatAgeGroup(beneficiary.ageGroup, language)})
+                              <span className="ml-1.5 text-[11px] text-slate-600 font-medium">
+                                {formatAgeGroup(beneficiary.ageGroup, language)}
                               </span>
                             </td>
                             <td className="py-2.5 px-2">

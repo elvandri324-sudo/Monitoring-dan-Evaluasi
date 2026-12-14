@@ -325,8 +325,7 @@ export default function BeneficiaryDatabase({
       'Tingkat Wilayah Dampingan',
       'Instansi / Lembaga',
       'Jenis Kelamin',
-      'Usia',
-      'Kelompok Usia',
+      'Rentang Usia',
       'Status Disabilitas',
       'Ragam Hambatan Disabilitas',
       'Deskripsi Hambatan',
@@ -345,8 +344,7 @@ export default function BeneficiaryDatabase({
       'Beneficiary Level Type',
       'Agency / Institution',
       'Gender',
-      'Age',
-      'Age Group',
+      'Age Range',
       'Disability Status',
       'Disability Type',
       'Barrier Description',
@@ -369,7 +367,6 @@ export default function BeneficiaryDatabase({
         `"${formatBeneficiaryLevel(b.beneficiaryLevel || 'Desa', language)}"`,
         `"${b.institutionOrAgency || '-'}"`,
         `"${formatGender(b.gender, language)}"`,
-        b.age,
         `"${formatAgeGroup(b.ageGroup, language)}"`,
         b.hasDisability ? (isId ? 'Ya (Disabilitas)' : 'Yes (Disability)') : (isId ? 'Tidak (Non-Disabilitas)' : 'No (Non-Disability)'),
         `"${b.disabilityType || '-'}"`,
@@ -713,7 +710,7 @@ export default function BeneficiaryDatabase({
                 {/* CRUD Action Column (Left, before Name) */}
                 <th className="py-3.5 px-2 text-center w-24">{isId ? 'Aksi' : 'Action'}</th>
                 <th className="py-3.5 px-3">{isId ? 'Nama & Identitas (NIK)' : 'Name & ID (NIK)'}</th>
-                <th className="py-3.5 px-2">{isId ? 'Gender & Usia' : 'Gender & Age'}</th>
+                <th className="py-3.5 px-2">{isId ? 'Gender & Rentang Usia' : 'Gender & Age Range'}</th>
                 <th className="py-3.5 px-2">{isId ? 'Disabilitas & Hambatan' : 'Disability & Barriers'}</th>
                 <th className="py-3.5 px-2">{isId ? 'Status IPLC & Adat' : 'IPLC & Indigenous Status'}</th>
                 <th className="py-3.5 px-2">{isId ? 'Lokasi / Desa' : 'Location / Village'}</th>
@@ -805,8 +802,8 @@ export default function BeneficiaryDatabase({
                         }`}>
                           {formatGender(b.gender, language)}
                         </span>
-                        <div className="text-[11px] text-slate-700 mt-0.5 font-medium">
-                          {b.age} {isId ? 'thn' : 'yo'} <span className="font-semibold text-slate-500">({formatAgeGroup(b.ageGroup, language)})</span>
+                        <div className="text-[11px] text-slate-600 mt-0.5 font-semibold">
+                          {formatAgeGroup(b.ageGroup, language)}
                         </div>
                       </td>
 
@@ -1118,8 +1115,8 @@ export default function BeneficiaryDatabase({
                 <span className="font-mono font-bold text-slate-800">{selectedBeneficiaryDetail.nikOrIdentifier}</span>
               </div>
               <div>
-                <span className="text-[10px] text-slate-400 block">{isId ? 'Gender & Usia:' : 'Gender & Age:'}</span>
-                <span className="font-bold text-slate-800">{formatGender(selectedBeneficiaryDetail.gender, language)}, {selectedBeneficiaryDetail.age} {isId ? 'thn' : 'yo'} ({formatAgeGroup(selectedBeneficiaryDetail.ageGroup, language)})</span>
+                <span className="text-[10px] text-slate-400 block">{isId ? 'Gender & Rentang Usia:' : 'Gender & Age Range:'}</span>
+                <span className="font-bold text-slate-800">{formatGender(selectedBeneficiaryDetail.gender, language)} • {formatAgeGroup(selectedBeneficiaryDetail.ageGroup, language)}</span>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">{isId ? 'Target Group:' : 'Target Group:'}</span>

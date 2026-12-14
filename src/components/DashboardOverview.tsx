@@ -168,13 +168,28 @@ export default function DashboardOverview({
     return list.slice(0, 6);
   }, [targetProjects]);
 
-  // Age group chart data
-  const ageChartData = useMemo(() => [
-    { name: formatAgeGroup('0-14', language), count: disaggSummary.ageGroupBreakdown['0-14'] },
-    { name: formatAgeGroup('15-24', language), count: disaggSummary.ageGroupBreakdown['15-24'] },
-    { name: formatAgeGroup('25-64', language), count: disaggSummary.ageGroupBreakdown['25-64'] },
-    { name: formatAgeGroup('65+', language), count: disaggSummary.ageGroupBreakdown['65+'] },
-  ], [disaggSummary, language]);
+  // Age group chart data (aggregate 7 AgeGroup keys into 4 standard brackets)
+  const ageChartData = useMemo(() => {
+    const b = disaggSummary.ageGroupBreakdown;
+    return [
+      {
+        name: formatAgeGroup('0-14', language),
+        count: (b['0-5'] || 0) + (b['6-12'] || 0),
+      },
+      {
+        name: formatAgeGroup('15-24', language),
+        count: (b['13-17'] || 0) + (b['18-24'] || 0),
+      },
+      {
+        name: formatAgeGroup('25-64', language),
+        count: (b['25-40'] || 0) + (b['41-64'] || 0),
+      },
+      {
+        name: formatAgeGroup('65+', language),
+        count: b['65+'] || 0,
+      },
+    ];
+  }, [disaggSummary, language]);
 
   // Gender chart data
   const genderChartData = useMemo(() => [
