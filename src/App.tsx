@@ -325,7 +325,12 @@ export default function App() {
     } catch (err) {
       setFirebaseSyncing(false);
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-blocked')) {
+      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (msg.includes('unauthorized-domain')) {
+        setFirebaseError(
+          `Domain "${currentHost || 'saat ini'}" belum terdaftar di Authorized Domains Firebase Authentication (proyek promising-bolt-zbcxw). Tambahkan "${currentHost}" di Firebase Console → Authentication → Settings → Authorized domains, atau buka aplikasi melalui URL Preview / Shared App AI Studio.`
+        );
+      } else if (msg.includes('popup-blocked')) {
         setFirebaseError(
           'Browser memblokir jendela verifikasi Google pada mode preview. Izinkan popup untuk situs ini atau buka lewat tab browser baru.'
         );

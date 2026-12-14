@@ -142,8 +142,8 @@ export default function LoginPage({
         setIsLoggingIn(false);
         setErrorMessage(
           isId
-            ? 'Gagal terhubung ke server. Izinkan popup verifikasi Google atau buka aplikasi di tab browser penuh agar data tersinkron.'
-            : 'Failed to connect to the server. Allow Google verification popup or open in a full browser tab.'
+            ? 'Verifikasi Google belum berhasil. Periksa pesan kendala di atas, izinkan popup browser, atau buka aplikasi di tab browser penuh.'
+            : 'Google verification failed. Check the error notice above, allow browser popups, or open the app in a full browser tab.'
         );
         return;
       }
