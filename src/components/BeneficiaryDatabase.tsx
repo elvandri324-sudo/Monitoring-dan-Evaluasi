@@ -17,7 +17,9 @@ import {
   Upload,
   Layers,
   Building2,
-  MapPin
+  MapPin,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { Beneficiary, ActivityAttendance, Project, TargetGroup, BeneficiaryLevel } from '../types';
 import ImportBeneficiariesModal from './ImportBeneficiariesModal';
@@ -35,6 +37,7 @@ interface BeneficiaryDatabaseProps {
   onDeleteBeneficiary: (id: string) => void;
   onDeleteMultipleBeneficiaries?: (ids: string[]) => void;
   onBatchImportBeneficiaries?: (newBeneficiaries: Omit<Beneficiary, 'id'>[], updatedBeneficiaries?: Beneficiary[]) => void;
+  onOpenImportCenter?: () => void;
 }
 
 export default function BeneficiaryDatabase({
@@ -46,7 +49,8 @@ export default function BeneficiaryDatabase({
   onEditBeneficiary,
   onDeleteBeneficiary,
   onDeleteMultipleBeneficiaries,
-  onBatchImportBeneficiaries
+  onBatchImportBeneficiaries,
+  onOpenImportCenter
 }: BeneficiaryDatabaseProps) {
   const { language } = useLanguage();
   const isId = language === 'id';
@@ -74,7 +78,20 @@ export default function BeneficiaryDatabase({
   // Notification / Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Pagination state (50 rows per page for smooth rendering with 3,000+ beneficiaries)
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const ITEMS_PER_PAGE = 50;
+
   const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
+
+  // Precompute attendance counts per beneficiary ID in O(M) instead of filtering inside map
+  const attendanceCountByBenId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const att of attendances) {
+      map.set(att.beneficiaryId, (map.get(att.beneficiaryId) || 0) + 1);
+    }
+    return map;
+  }, [attendances]);
 
   // Collect unique villages from beneficiaries and projects
   const allVillages = useMemo(() => {
@@ -140,6 +157,18 @@ export default function BeneficiaryDatabase({
       return true;
     });
   }, [beneficiaries, searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage]);
+
+  // Reset to page 1 when filters or search change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / ITEMS_PER_PAGE));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const paginatedBeneficiaries = useMemo(() => {
+    const start = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+    return filteredList.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredList, safeCurrentPage]);
 
   // Calculate selection states for current filtered list
   const filteredIds = useMemo(() => filteredList.map(b => b.id), [filteredList]);
@@ -266,7 +295,7 @@ export default function BeneficiaryDatabase({
       : filteredList;
 
     if (targetList.length === 0) {
-      alert(isId ? 'Tidak ada data untuk diekspor.' : 'No data to export.');
+      showToast(isId ? 'Tidak ada data untuk diekspor.' : 'No data to export.');
       return;
     }
 
@@ -284,7 +313,7 @@ export default function BeneficiaryDatabase({
       : filteredList;
 
     if (targetList.length === 0) {
-      alert(isId ? 'Tidak ada data untuk diekspor.' : 'No data to export.');
+      showToast(isId ? 'Tidak ada data untuk diekspor.' : 'No data to export.');
       return;
     }
 
@@ -331,7 +360,7 @@ export default function BeneficiaryDatabase({
     ];
 
     const rows = targetList.map(b => {
-      const actCount = attendances.filter(a => a.beneficiaryId === b.id).length;
+      const actCount = attendanceCountByBenId.get(b.id) || 0;
       return [
         `"${b.nikOrIdentifier}"`,
         `"${b.fullName}"`,
@@ -409,13 +438,23 @@ export default function BeneficiaryDatabase({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && onOpenImportCenter && (
+            <button
+              onClick={onOpenImportCenter}
+              className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-4 h-4" />
+              {isId ? 'Import Kegiatan & Peserta' : 'Import Activities & Beneficiaries'}
+            </button>
+          )}
+
           {isAdmin && (
             <button
               onClick={() => setShowImportModal(true)}
               className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 border border-orange-200 shadow-2xs transition whitespace-nowrap shrink-0"
             >
               <Upload className="w-4 h-4 text-orange-600" />
-              {isId ? 'Import Excel / CSV' : 'Import Excel / CSV'}
+              {isId ? 'Import Profil Cepat' : 'Quick Profile Import'}
             </button>
           )}
 
@@ -695,9 +734,9 @@ export default function BeneficiaryDatabase({
               </tr>
             </thead>
             <tbody className="divide-y divide-orange-100/70 bg-white">
-              {filteredList.length > 0 ? (
-                filteredList.map(b => {
-                  const attendedCount = attendances.filter(a => a.beneficiaryId === b.id).length;
+              {paginatedBeneficiaries.length > 0 ? (
+                paginatedBeneficiaries.map(b => {
+                  const attendedCount = attendanceCountByBenId.get(b.id) || 0;
                   const isChecked = selectedIds.has(b.id);
                   const tg = b.targetGroup || 'Population of the project communities';
                   const lvl = b.beneficiaryLevel || 'Desa';
@@ -892,6 +931,42 @@ export default function BeneficiaryDatabase({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Footer */}
+        {filteredList.length > ITEMS_PER_PAGE && (
+          <div className="px-4 py-3 border-t border-orange-100 bg-orange-50/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+            <span className="tabular-nums">
+              {isId ? 'Menampilkan' : 'Showing'}{' '}
+              <strong>{((safeCurrentPage - 1) * ITEMS_PER_PAGE + 1).toLocaleString('id-ID')}</strong>–
+              <strong>{Math.min(safeCurrentPage * ITEMS_PER_PAGE, filteredList.length).toLocaleString('id-ID')}</strong>{' '}
+              {isId ? 'dari' : 'of'} <strong>{filteredList.length.toLocaleString('id-ID')}</strong>{' '}
+              {isId ? 'penerima manfaat' : 'beneficiaries'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeCurrentPage <= 1}
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                className="px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white hover:bg-orange-50 disabled:opacity-40 flex items-center gap-1 font-semibold"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>{isId ? 'Sebelumnya' : 'Prev'}</span>
+              </button>
+              <span className="px-2.5 py-1 font-bold text-slate-800 tabular-nums">
+                {safeCurrentPage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeCurrentPage >= totalPages}
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                className="px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white hover:bg-orange-50 disabled:opacity-40 flex items-center gap-1 font-semibold"
+              >
+                <span>{isId ? 'Berikutnya' : 'Next'}</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -926,7 +1001,7 @@ export default function BeneficiaryDatabase({
               <div className="flex justify-between pt-1 border-t border-slate-200">
                 <span className="text-slate-500">{isId ? 'Catatan Absensi Terdaftar:' : 'Registered Attendances:'}</span>
                 <span className="font-bold text-amber-700">
-                  {attendances.filter(a => a.beneficiaryId === singleDeleteCandidate.id).length} {isId ? 'kegiatan' : 'activities'}
+                  {attendanceCountByBenId.get(singleDeleteCandidate.id) || 0} {isId ? 'kegiatan' : 'activities'}
                 </span>
               </div>
             </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { AlertCircle, LogOut, ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, LogOut, ShieldAlert, X } from 'lucide-react';
 import { auth } from './firebase';
 import {
   batchDeleteFromFirestore,
@@ -9,6 +9,8 @@ import {
   CollectionName,
   deleteDocFromFirestore,
   ensureWorkspaceSeeded,
+  getBttWorkspaceImportedFlag,
+  markBttWorkspaceImportedFlag,
   resolveUserSessionFromFirebase,
   signInWithGoogleFirebase,
   signOutFirebase,
@@ -59,6 +61,13 @@ import ReportGeneratorModal from './components/ReportGeneratorModal';
 import DeleteProjectModal from './components/DeleteProjectModal';
 import ActivityFormModal from './components/ActivityFormModal';
 import AccountSettingsModal from './components/AccountSettingsModal';
+import ImportCenter, { ImportCenterCommitParams } from './components/ImportCenter';
+import {
+  analyzeActivityBeneficiaryImport,
+  bttRowsToRawRecords,
+  BttCompactRow,
+  buildProjectWithImportedActivities,
+} from './utils/activityBeneficiaryImport';
 
 const LEGACY_LOCAL_STORAGE_KEYS = [
   'simev_user_session_v3',
@@ -124,9 +133,13 @@ export default function App() {
   } | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [workspaceSyncedOnce, setWorkspaceSyncedOnce] = useState(false);
+  const [bttAlreadySynced, setBttAlreadySynced] = useState(false);
+  const [bttAutoSyncing, setBttAutoSyncing] = useState(false);
+  const [bttSyncNotice, setBttSyncNotice] = useState<string | null>(null);
 
   const pendingWritesRef = useRef<number>(0);
   const lastLoginUpdatedUidRef = useRef<string | null>(null);
+  const bttAutoImportAttemptedRef = useRef<string | null>(null);
   const loginToastTimerRef = useRef<number | null>(null);
 
   // Purge any legacy browser localStorage data keys so all browsers read exclusively from Firebase
@@ -206,9 +219,12 @@ export default function App() {
       if (!user || !user.emailVerified) {
         clearKnownDocMeta();
         lastLoginUpdatedUidRef.current = null;
+        bttAutoImportAttemptedRef.current = null;
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
+        setBttAlreadySynced(false);
+        setBttAutoSyncing(false);
         setProjects([]);
         setBeneficiaries([]);
         setAttendances([]);
@@ -432,6 +448,82 @@ export default function App() {
       batchUpsertRecordsToCloud('beneficiaries', [...newItems, ...updatedBeneficiariesData]);
     }
   };
+
+  const handleCommitUnifiedImport = useCallback(
+    async ({
+      project,
+      newBeneficiaries,
+      updatedBeneficiaries,
+      newAttendances,
+      onProgress,
+    }: ImportCenterCommitParams) => {
+      // 1. Update local React state immediately
+      setProjects((prev) => {
+        const exists = prev.some((p) => p.id === project.id);
+        return exists ? prev.map((p) => (p.id === project.id ? project : p)) : [...prev, project];
+      });
+
+      if (newBeneficiaries.length > 0 || updatedBeneficiaries.length > 0) {
+        setBeneficiaries((prev) => {
+          const updateMap = new Map(updatedBeneficiaries.map((u) => [u.id, u]));
+          const existingIds = new Set(prev.map((b) => b.id));
+          const updatedPrev = prev.map((b) => (updateMap.has(b.id) ? updateMap.get(b.id)! : b));
+          const uniqueNew = newBeneficiaries.filter((b) => !existingIds.has(b.id));
+          return [...uniqueNew, ...updatedPrev];
+        });
+      }
+
+      if (newAttendances.length > 0) {
+        setAttendances((prev) => {
+          const existingPairSet = new Set(prev.map((a) => `${a.activityId}::${a.beneficiaryId}`));
+          const uniqueNew = newAttendances.filter(
+            (a) => !existingPairSet.has(`${a.activityId}::${a.beneficiaryId}`)
+          );
+          return [...uniqueNew, ...prev];
+        });
+      }
+
+      // 2. Persist cleanly to Cloud Firestore with progress callbacks
+      if (isCloudConnected) {
+        pendingWritesRef.current += 1;
+        setFirebaseSyncing(true);
+        try {
+          onProgress?.('Menyimpan proyek & daftar kegiatan ke Cloud...', 1, 1);
+          await upsertDocToFirestore('projects', project);
+
+          if (newBeneficiaries.length > 0) {
+            await batchUpsertToFirestore('beneficiaries', newBeneficiaries, {
+              skipReadForNewIds: true,
+              onProgress: (done, total) => onProgress?.('Menyimpan penerima manfaat unik baru...', done, total),
+            });
+          }
+
+          if (updatedBeneficiaries.length > 0) {
+            await batchUpsertToFirestore('beneficiaries', updatedBeneficiaries, {
+              onProgress: (done, total) => onProgress?.('Memperbarui profil penerima manfaat...', done, total),
+            });
+          }
+
+          if (newAttendances.length > 0) {
+            await batchUpsertToFirestore('attendances', newAttendances, {
+              skipReadForNewIds: true,
+              onProgress: (done, total) => onProgress?.('Menyimpan catatan presensi kegiatan...', done, total),
+            });
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Gagal menyimpan data import ke Cloud.';
+          setFirebaseError(message);
+          throw err;
+        } finally {
+          pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+          if (pendingWritesRef.current === 0) {
+            setFirebaseSyncing(false);
+          }
+        }
+      }
+    },
+    [isCloudConnected]
+  );
 
   const updateProjectAndSync = (projectId: string, updater: (project: Project) => Project) => {
     const nextProjects = projects.map((p) => (p.id === projectId ? updater(p) : p));
@@ -1192,6 +1284,119 @@ export default function App() {
   const isAdmin = userSession?.role === 'Super Admin' || userSession?.role === 'Admin';
   const canEdit = isAdmin || userSession?.role === 'Staff M&E' || userSession?.role === 'Field Coordinator';
 
+  // Automatic idempotent one-time import of the attached BTT dataset into Cloud Firestore
+  useEffect(() => {
+    if (
+      !isCloudConnected ||
+      !workspaceSyncedOnce ||
+      !firebaseUser ||
+      !userSession ||
+      !userSession.isLoggedIn ||
+      disabledStatus
+    ) {
+      return;
+    }
+
+    if (bttAutoImportAttemptedRef.current === firebaseUser.uid) {
+      return;
+    }
+    bttAutoImportAttemptedRef.current = firebaseUser.uid;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const alreadyImported = await getBttWorkspaceImportedFlag(firebaseUser);
+        if (cancelled) return;
+        if (alreadyImported) {
+          setBttAlreadySynced(true);
+          return;
+        }
+
+        if (!canEdit) return;
+
+        setBttAutoSyncing(true);
+        const mod = await import('./data/bttDataset.json');
+        if (cancelled) return;
+
+        const compactRows = (mod.default || mod) as BttCompactRow[];
+        const rawRows = bttRowsToRawRecords(compactRows);
+
+        const plasmaMatch = projects.find((p) =>
+          /plasma|btt|sampah|maluku/i.test(`${p.code} ${p.title} ${p.province}`)
+        );
+        const targetProjectId = plasmaMatch ? plasmaMatch.id : 'proj-plasma-b';
+
+        const plan = analyzeActivityBeneficiaryImport(
+          rawRows,
+          projects,
+          beneficiaries,
+          attendances,
+          {
+            targetProjectId,
+            targetProjectProvince: plasmaMatch?.province || 'Maluku',
+            targetProjectRegency: plasmaMatch?.targetLocations?.[0] || 'Maluku Tengah',
+            defaultActivityDate: '2025-07-01',
+            duplicateBeneficiaryStrategy: 'skip',
+          }
+        );
+
+        const builtProject = buildProjectWithImportedActivities(
+          plasmaMatch,
+          targetProjectId,
+          undefined,
+          plan.plannedActivities,
+          plan.plannedBeneficiaries
+        );
+
+        const newBeneficiaries = plan.plannedBeneficiaries
+          .filter((b) => b.status === 'new')
+          .map((b) => b.beneficiary);
+
+        await handleCommitUnifiedImport({
+          project: builtProject,
+          newBeneficiaries,
+          updatedBeneficiaries: [],
+          newAttendances: plan.plannedAttendances,
+        });
+
+        await markBttWorkspaceImportedFlag(firebaseUser);
+        if (!cancelled) {
+          setBttAlreadySynced(true);
+          setBttSyncNotice(
+            `Dataset BTT terlampir berhasil diimpor ke database Cloud tanpa double-counting: ${plan.summary.uniqueActivitiesInFile} kegiatan, ${plan.summary.uniqueBeneficiariesInFile.toLocaleString('id-ID')} individu unik, dan ${plan.summary.plannedAttendancesCount.toLocaleString('id-ID')} presensi.`
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFirebaseError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal melakukan sinkronisasi otomatis dataset BTT.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setBttAutoSyncing(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isCloudConnected,
+    workspaceSyncedOnce,
+    firebaseUser,
+    userSession,
+    disabledStatus,
+    canEdit,
+    projects,
+    beneficiaries,
+    attendances,
+    handleCommitUnifiedImport,
+  ]);
+
   // Projects strictly accessible to the logged in user
   const accessibleProjects = useMemo(() => {
     if (!userSession) return sortedProjects;
@@ -1585,6 +1790,21 @@ export default function App() {
         </div>
       )}
 
+      {bttSyncNotice && (
+        <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-emerald-950 text-xs">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <p className="flex-1 font-medium leading-relaxed">{bttSyncNotice}</p>
+          <button
+            type="button"
+            onClick={() => setBttSyncNotice(null)}
+            className="text-emerald-600 hover:text-emerald-800 p-0.5 rounded"
+            aria-label="Tutup notifikasi import"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Dynamic View by Selected Tab */}
       {currentTab === 'dashboard' && (
         <DashboardOverview
@@ -1624,6 +1844,7 @@ export default function App() {
             setEditingBeneficiary(null);
             setShowBeneficiaryModal(true);
           }}
+          onOpenImportCenter={() => setCurrentTab('import')}
         />
       )}
 
@@ -1641,6 +1862,27 @@ export default function App() {
           onDeleteBeneficiary={handleDeleteBeneficiary}
           onDeleteMultipleBeneficiaries={handleDeleteMultipleBeneficiaries}
           onBatchImportBeneficiaries={handleBatchImportBeneficiaries}
+          onOpenImportCenter={() => setCurrentTab('import')}
+        />
+      )}
+
+      {currentTab === 'import' && (
+        <ImportCenter
+          projects={accessibleProjects}
+          beneficiaries={userAccessibleBeneficiaries}
+          attendances={userAccessibleAttendances}
+          selectedProjectId={selectedProjectId}
+          isAdmin={canEdit}
+          bttAlreadySynced={bttAlreadySynced}
+          bttAutoSyncing={bttAutoSyncing}
+          onCommitUnifiedImport={handleCommitUnifiedImport}
+          onNavigateTab={setCurrentTab}
+          onMarkBttSynced={async () => {
+            if (firebaseUser) {
+              await markBttWorkspaceImportedFlag(firebaseUser);
+              setBttAlreadySynced(true);
+            }
+          }}
         />
       )}
 

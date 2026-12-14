@@ -52,8 +52,8 @@ export function calculateDisaggregations(
     );
   });
 
-  const uniqueBeneficiaryIds = Array.from(participantFrequencyMap.keys());
-  const uniqueBeneficiaries = beneficiaries.filter(b => uniqueBeneficiaryIds.includes(b.id));
+  const uniqueBeneficiaryIdSet = new Set(participantFrequencyMap.keys());
+  const uniqueBeneficiaries = beneficiaries.filter(b => uniqueBeneficiaryIdSet.has(b.id));
   const totalUnique = uniqueBeneficiaries.length;
 
   // Repeated participants count (participated in > 1 activity session)

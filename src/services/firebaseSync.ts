@@ -646,7 +646,10 @@ export function resolveUserSessionFromFirebase(
 
 function buildCollectionQuery(colName: CollectionName, user: User) {
   const isTokenAdmin = user.email?.toLowerCase() === ADMIN_EMAIL;
-  const maxItems = colName === 'attendances' || colName === 'beneficiaries' ? 2000 : 500;
+  const maxItems =
+    colName === 'attendances' || colName === 'beneficiaries'
+      ? 10000
+      : 1500;
   if (isTokenAdmin) {
     return query(collection(db, colName), limit(maxItems));
   }
@@ -861,24 +864,67 @@ export async function upsertDocToFirestore<T extends { id: string }>(
   }
 }
 
+export interface BatchUpsertOptions {
+  skipReadForNewIds?: boolean;
+  onProgress?: (completed: number, total: number) => void;
+}
+
 export async function batchUpsertToFirestore<T extends { id: string }>(
   colName: CollectionName,
-  items: T[]
+  items: T[],
+  options?: BatchUpsertOptions
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !user.emailVerified || items.length === 0) return;
 
   try {
     const prepared: { safeId: string; payload: Record<string, unknown> }[] = [];
-    for (const item of items) {
-      const safeId = sanitizeFirestoreId(item.id);
-      const meta = await resolveDocMeta(colName, safeId, user.uid);
-      prepared.push({
-        safeId,
-        payload: preparePayload(colName, item as unknown as Record<string, unknown>, meta),
-      });
+    const total = items.length;
+
+    // Resolve document metadata in parallel chunks (or fast-path new records not in knownDocMetaMap)
+    const META_CHUNK = 50;
+    for (let i = 0; i < items.length; i += META_CHUNK) {
+      const slice = items.slice(i, i + META_CHUNK);
+      const metas = await Promise.all(
+        slice.map(async (item) => {
+          const safeId = sanitizeFirestoreId(item.id);
+          const key = `${colName}/${safeId}`;
+          const cachedMeta = knownDocMetaMap.get(key);
+          if (cachedMeta) {
+            return {
+              safeId,
+              meta: {
+                ownerUid: cachedMeta.ownerUid,
+                createdAt: cachedMeta.createdAt,
+                updatedAt: serverTimestamp(),
+              },
+            };
+          }
+          if (options?.skipReadForNewIds) {
+            return {
+              safeId,
+              meta: {
+                ownerUid: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+            };
+          }
+          const meta = await resolveDocMeta(colName, safeId, user.uid);
+          return { safeId, meta };
+        })
+      );
+
+      for (let j = 0; j < slice.length; j++) {
+        const { safeId, meta } = metas[j];
+        prepared.push({
+          safeId,
+          payload: preparePayload(colName, slice[j] as unknown as Record<string, unknown>, meta),
+        });
+      }
     }
 
+    let committed = 0;
     for (let i = 0; i < prepared.length; i += 400) {
       const batch = writeBatch(db);
       const chunk = prepared.slice(i, i + 400);
@@ -886,9 +932,44 @@ export async function batchUpsertToFirestore<T extends { id: string }>(
         batch.set(doc(db, colName, entry.safeId), entry.payload);
       }
       await batch.commit();
+      committed += chunk.length;
+      options?.onProgress?.(committed, total);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, colName);
+  }
+}
+
+export async function getBttWorkspaceImportedFlag(user: User): Promise<boolean> {
+  if (!user.emailVerified) return true;
+  const isTokenAdmin = user.email?.toLowerCase() === ADMIN_EMAIL;
+  const metaId = sanitizeFirestoreId(isTokenAdmin ? 'default-btt' : `${user.uid}-btt`);
+  try {
+    const snap = await getDoc(doc(db, 'workspaceMeta', metaId));
+    return snap.exists() && snap.data()?.seeded === true;
+  } catch {
+    return true;
+  }
+}
+
+export async function markBttWorkspaceImportedFlag(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const isTokenAdmin = user.email?.toLowerCase() === ADMIN_EMAIL;
+  const metaId = sanitizeFirestoreId(isTokenAdmin ? 'default-btt' : `${user.uid}-btt`);
+  const metaRef = doc(db, 'workspaceMeta', metaId);
+  try {
+    const existing = await getDoc(metaRef);
+    if (existing.exists() && existing.data()?.seeded === true) return;
+    await setDoc(metaRef, {
+      id: metaId,
+      ownerUid: user.uid,
+      seeded: true,
+      lastSyncedByEmail: clampString(user.email || '', 200),
+      createdAt: existing.exists() ? existing.data()?.createdAt || serverTimestamp() : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaceMeta/${metaId}`);
   }
 }
 

@@ -63,6 +63,7 @@ export interface ParsedImportRow {
   fullName: string;
   gender: Gender;
   village: string;
+  district?: string;
   regency: string;
   province: string;
   age: number;
@@ -156,19 +157,19 @@ export function mapRawRowToBeneficiaryFields(
     if (rStr.includes('0-5') || rStr.includes('0 - 5') || rStr.includes('balita')) {
       ageGroup = '0-5';
       age = 3;
-    } else if (rStr.includes('6-12') || rStr.includes('6 - 12') || rStr.includes('anak')) {
+    } else if (rStr.includes('6-12') || rStr.includes('6 - 12') || rStr.includes('0-14') || rStr.includes('0 - 14') || rStr.includes('anak')) {
       ageGroup = '6-12';
-      age = 9;
+      age = 10;
     } else if (rStr.includes('13-17') || rStr.includes('13 - 17') || rStr.includes('remaja')) {
       ageGroup = '13-17';
       age = 15;
-    } else if (rStr.includes('18-24') || rStr.includes('18 - 24') || rStr.includes('pemuda') || rStr.includes('youth')) {
+    } else if (rStr.includes('18-24') || rStr.includes('18 - 24') || rStr.includes('15-24') || rStr.includes('15 - 24') || rStr.includes('pemuda') || rStr.includes('youth')) {
       ageGroup = '18-24';
-      age = 21;
-    } else if (rStr.includes('25-40') || rStr.includes('25 - 40') || rStr.includes('dewasa muda')) {
+      age = 20;
+    } else if (rStr.includes('25-40') || rStr.includes('25 - 40') || rStr.includes('25-64') || rStr.includes('25 - 64') || rStr.includes('dewasa muda')) {
       ageGroup = '25-40';
-      age = 32;
-    } else if (rStr.includes('41-64') || rStr.includes('41 - 64') || rStr.includes('dewasa madya') || rStr.includes('25-64')) {
+      age = 35;
+    } else if (rStr.includes('41-64') || rStr.includes('41 - 64') || rStr.includes('dewasa madya')) {
       ageGroup = '41-64';
       age = 50;
     } else if (rStr.includes('65') || rStr.includes('lansia') || rStr.includes('elderly')) {
@@ -207,11 +208,11 @@ export function mapRawRowToBeneficiaryFields(
     : `ID-${Date.now().toString().slice(-4)}-${rowNumber}`;
 
   // Disability
-  const rawDisability = findValue(['disabilitas', 'statusdisabilitas', 'hasdisability', 'penyandangdisabilitas', 'difabel']);
+  const rawDisability = findValue(['disabilitas', 'statusdisabilitas', 'hasdisability', 'penyandangdisabilitas', 'difabel', 'disabilitystatusyn', 'disabilitystatus']);
   let hasDisability = false;
   if (rawDisability !== undefined) {
     const disStr = String(rawDisability).toLowerCase().trim();
-    if (disStr === 'ya' || disStr === 'yes' || disStr === 'true' || disStr === '1' || disStr.includes('disabilitas') || disStr.includes('difabel')) {
+    if (disStr === 'ya' || disStr === 'y' || disStr === 'yes' || disStr === 'true' || disStr === '1' || disStr.includes('disabilitas') || disStr.includes('difabel')) {
       hasDisability = true;
     }
   }
@@ -330,10 +331,14 @@ export function mapRawRowToBeneficiaryFields(
 
   // Level Name
   const rawLevelName = findValue(['levelname', 'namalevel', 'namawilayah', 'namadinas', 'namainstansi', 'namalembaga', 'wilayahdinas']);
-  const levelName = rawLevelName ? String(rawLevelName).trim() : village;
+  const levelName = rawLevelName ? String(rawLevelName).trim() : (rawLevel ? String(rawLevel).trim() : village);
+
+  // District (Kecamatan / Sub-District)
+  const rawDistrict = findValue(['kecamatan', 'subdistrict', 'kec']);
+  const district = rawDistrict && String(rawDistrict).trim() !== '-' ? String(rawDistrict).trim() : undefined;
 
   // Institution or Agency
-  const rawInst = findValue(['institutionoragency', 'instansi', 'dinas', 'lembaga', 'opd', 'organisasi', 'agency', 'institution']);
+  const rawInst = findValue(['institutionoragency', 'instansi', 'dinas', 'lembaga', 'opd', 'organisasi', 'agency', 'institution', 'organization']);
   const institutionOrAgency = rawInst ? String(rawInst).trim() : undefined;
 
   return {
@@ -341,6 +346,7 @@ export function mapRawRowToBeneficiaryFields(
       fullName,
       gender,
       village,
+      district,
       regency,
       province,
       age,
@@ -435,6 +441,7 @@ export function analyzeImportBeneficiaries(
       fullName: data.fullName || '',
       gender: data.gender || 'Perempuan',
       village: data.village || '',
+      district: data.district,
       regency: data.regency || '',
       province: data.province || '',
       age: data.age || 28,

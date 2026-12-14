@@ -16,7 +16,8 @@ import {
   ArrowRight, 
   Sparkles, 
   Edit2,
-  Trash2
+  Trash2,
+  Upload
 } from 'lucide-react';
 import { Project, Activity, Beneficiary, ActivityAttendance } from '../types';
 import { getAllActivitiesFromProjects, calculateDisaggregations } from '../services/meEngine';
@@ -36,6 +37,7 @@ interface ActivityManagerProps {
   onOpenEditActivityModal?: (activity: Activity, projectId: string, outputId: string) => void;
   onDeleteActivity?: (projectId: string, activityId: string) => void;
   onOpenNewBeneficiaryModal: () => void;
+  onOpenImportCenter?: () => void;
 }
 
 export default function ActivityManager({
@@ -50,7 +52,8 @@ export default function ActivityManager({
   onOpenNewActivityModal,
   onOpenEditActivityModal,
   onDeleteActivity,
-  onOpenNewBeneficiaryModal
+  onOpenNewBeneficiaryModal,
+  onOpenImportCenter
 }: ActivityManagerProps) {
   const { language } = useLanguage();
   const isId = language === 'id';
@@ -95,6 +98,44 @@ export default function ActivityManager({
     ) || projects[0];
   }, [projects, activeActivity]);
 
+  // Precomputed Maps for O(1) lookups across 120+ activities and 3,000+ beneficiaries
+  const attendanceCountByActivityMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const att of attendances) {
+      map.set(att.activityId, (map.get(att.activityId) || 0) + 1);
+    }
+    return map;
+  }, [attendances]);
+
+  const attendanceCountByBeneficiaryMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const att of attendances) {
+      map.set(att.beneficiaryId, (map.get(att.beneficiaryId) || 0) + 1);
+    }
+    return map;
+  }, [attendances]);
+
+  const beneficiaryByIdMap = useMemo(() => {
+    const map = new Map<string, Beneficiary>();
+    for (const ben of beneficiaries) {
+      map.set(ben.id, ben);
+    }
+    return map;
+  }, [beneficiaries]);
+
+  const filteredDropdownBeneficiaries = useMemo(() => {
+    const q = searchBeneficiaryQuery.trim().toLowerCase();
+    const matched = q
+      ? beneficiaries.filter(
+          b =>
+            b.fullName.toLowerCase().includes(q) ||
+            b.village.toLowerCase().includes(q) ||
+            b.nikOrIdentifier.toLowerCase().includes(q)
+        )
+      : beneficiaries;
+    return matched.slice(0, 120);
+  }, [beneficiaries, searchBeneficiaryQuery]);
+
   // Attendances for current active activity
   const currentActivityAttendances = useMemo(() => {
     if (!activeActivity) return [];
@@ -104,19 +145,18 @@ export default function ActivityManager({
   // Beneficiaries in current activity
   const currentParticipants = useMemo(() => {
     return currentActivityAttendances.map(att => {
-      const ben = beneficiaries.find(b => b.id === att.beneficiaryId);
-      // Count total activities attended across all projects
-      const totalActivitiesAttended = attendances.filter(a => a.beneficiaryId === att.beneficiaryId).length;
+      const ben = beneficiaryByIdMap.get(att.beneficiaryId);
+      const totalActivitiesAttended = attendanceCountByBeneficiaryMap.get(att.beneficiaryId) || 0;
       return {
         attendance: att,
         beneficiary: ben,
         totalActivitiesAttended
       };
     });
-  }, [currentActivityAttendances, beneficiaries, attendances]);
+  }, [currentActivityAttendances, beneficiaryByIdMap, attendanceCountByBeneficiaryMap]);
 
   // Check selected beneficiary for double-counting warning
-  const previewBeneficiary = beneficiaries.find(b => b.id === selectedBeneficiaryIdToAdd);
+  const previewBeneficiary = selectedBeneficiaryIdToAdd ? beneficiaryByIdMap.get(selectedBeneficiaryIdToAdd) : undefined;
   const previewPastAttendances = useMemo(() => {
     if (!previewBeneficiary) return [];
     return attendances.filter(a => a.beneficiaryId === previewBeneficiary.id);
@@ -176,9 +216,19 @@ export default function ActivityManager({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isAdmin && (
             <>
+              {onOpenImportCenter && (
+                <button
+                  onClick={onOpenImportCenter}
+                  className="px-3.5 py-2 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-4 h-4 text-orange-600" />
+                  <span>{isId ? 'Import Data' : 'Import Data'}</span>
+                </button>
+              )}
+
               <button
                 id="btn-add-new-activity-header"
                 onClick={onOpenNewActivityModal}
@@ -234,9 +284,9 @@ export default function ActivityManager({
             </div>
 
             <div className="space-y-2 max-h-[580px] overflow-y-auto pr-1">
-              {allActivitiesList.map(({ activity, projectName }) => {
+              {allActivitiesList.map(({ activity }) => {
                 const isSelected = activeActivity?.id === activity.id;
-                const partCount = attendances.filter(a => a.activityId === activity.id).length;
+                const partCount = attendanceCountByActivityMap.get(activity.id) || 0;
 
                 return (
                   <div
@@ -397,19 +447,33 @@ export default function ActivityManager({
                   </span>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div className="md:col-span-2">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    <div className="md:col-span-2 space-y-1.5">
+                      <label className="block text-[11px] font-semibold text-slate-600">
                         {isId ? 'Pilih Penerima Manfaat dari Database:' : 'Select Beneficiary from Database:'}
                       </label>
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-orange-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchBeneficiaryQuery}
+                          onChange={(e) => setSearchBeneficiaryQuery(e.target.value)}
+                          placeholder={isId ? 'Ketik nama, desa, atau NIK untuk menyaring daftar...' : 'Type name, village, or ID to filter...'}
+                          className="w-full text-xs pl-8 pr-2.5 py-1.5 bg-white rounded-lg border border-orange-200 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                        />
+                      </div>
                       <select
                         value={selectedBeneficiaryIdToAdd}
                         onChange={(e) => setSelectedBeneficiaryIdToAdd(e.target.value)}
                         className="w-full text-xs p-2 bg-white rounded-lg border border-orange-200 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                       >
-                        <option value="">{isId ? '-- Cari & Pilih Penerima Manfaat --' : '-- Search & Select Beneficiary --'}</option>
-                        {beneficiaries.map(b => (
+                        <option value="">
+                          {isId
+                            ? `-- Pilih Penerima Manfaat (${filteredDropdownBeneficiaries.length} tampil) --`
+                            : `-- Select Beneficiary (${filteredDropdownBeneficiaries.length} shown) --`}
+                        </option>
+                        {filteredDropdownBeneficiaries.map(b => (
                           <option key={b.id} value={b.id}>
-                            {b.fullName} ({formatGender(b.gender, language)}, {b.age} {isId ? 'thn' : 'yo'}, {formatIplcStatus(b.iplcStatus, language)}) - NIK: {b.nikOrIdentifier}
+                            {b.fullName} ({formatGender(b.gender, language)}, {b.village}, {formatIplcStatus(b.iplcStatus, language)}) - {b.nikOrIdentifier}
                           </option>
                         ))}
                       </select>
