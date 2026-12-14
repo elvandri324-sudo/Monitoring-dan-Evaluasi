@@ -1,18 +1,21 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from './firebase';
 import {
-  batchDeleteRecordsFromCloud,
-  batchUpsertRecordsToCloud,
-  connectAndFetchWorkspace,
-  deleteRecordFromCloud,
-  fetchPublicPortal,
-  fetchWorkspace,
+  batchDeleteFromFirestore,
+  batchUpsertToFirestore,
+  clearKnownDocMeta,
+  CollectionName,
+  connectFirebaseAndFetchUsers,
+  deleteDocFromFirestore,
+  ensureWorkspaceSeeded,
   PublicPortalData,
-  restoreBackupToCloud,
-  upsertRecordToCloud,
+  publishPublicSnapshot,
+  subscribePublicPortalSnapshot,
+  subscribeWorkspaceCollections,
+  upsertDocToFirestore,
   WorkspaceData,
-} from './services/cloudApi';
+} from './services/firebaseSync';
 import { 
   Project, 
   Beneficiary, 
@@ -89,7 +92,7 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState<AdminTabType>('dashboard');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
 
-  // Database-driven States (Populated exclusively from Cloud PostgreSQL via /api)
+  // Database-driven States (Populated exclusively in real time from Firebase Firestore)
   const [projects, setProjects] = useState<Project[]>([]);
   const [beneficiaries, setBeneficiaries] = useState<Beneficiary[]>([]);
   const [attendances, setAttendances] = useState<ActivityAttendance[]>([]);
@@ -136,27 +139,100 @@ export default function App() {
   const [publicSnapshot, setPublicSnapshot] = useState<PublicPortalData | null>(null);
   const [publicSnapshotLoaded, setPublicSnapshotLoaded] = useState(false);
 
-  const applyWorkspaceData = (data: WorkspaceData) => {
-    setProjects(data.projects || []);
-    setBeneficiaries(data.beneficiaries || []);
-    setAttendances(data.attendances || []);
-    setAccompaniedGroups(data.accompaniedGroups || []);
-    setKnowledgeProducts(data.knowledgeProducts || []);
-    setStoriesOfChange(data.storiesOfChange || []);
-    setMediaCoverages(data.mediaCoverages || []);
-    setLearnings(data.learnings || []);
-    setReports(data.reports || []);
-    setUsers(data.users || []);
-    setErrorReports(data.errorReports || []);
-  };
+  const pendingWritesRef = useRef<number>(0);
+  const latestPublicDataRef = useRef<PublicPortalData>({
+    projects: [],
+    beneficiaries: [],
+    attendances: [],
+    knowledgeProducts: [],
+    storiesOfChange: [],
+    mediaCoverages: [],
+    learnings: [],
+  });
+
+  useEffect(() => {
+    latestPublicDataRef.current = {
+      projects,
+      beneficiaries,
+      attendances,
+      knowledgeProducts,
+      storiesOfChange,
+      mediaCoverages,
+      learnings,
+    };
+  }, [projects, beneficiaries, attendances, knowledgeProducts, storiesOfChange, mediaCoverages, learnings]);
+
+  const trackCloudWrite = useCallback((writePromise: Promise<unknown>) => {
+    pendingWritesRef.current += 1;
+    setFirebaseSyncing(true);
+    writePromise
+      .catch((err) => {
+        setFirebaseError(err instanceof Error ? err.message : 'Gagal menyinkronkan data ke Firebase.');
+      })
+      .finally(() => {
+        pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+        if (pendingWritesRef.current === 0) {
+          setFirebaseSyncing(false);
+        }
+      });
+  }, []);
+
+  const syncPublicPortalAfterMutation = useCallback(
+    (overrides: Partial<PublicPortalData>) => {
+      const nextPublic: PublicPortalData = {
+        ...latestPublicDataRef.current,
+        ...overrides,
+      };
+      latestPublicDataRef.current = nextPublic;
+      trackCloudWrite(publishPublicSnapshot(nextPublic));
+    },
+    [trackCloudWrite]
+  );
+
+  const upsertRecordToCloud = useCallback(
+    <T extends { id: string }>(colName: CollectionName, item: T) => {
+      trackCloudWrite(upsertDocToFirestore(colName, item));
+    },
+    [trackCloudWrite]
+  );
+
+  const batchUpsertRecordsToCloud = useCallback(
+    <T extends { id: string }>(colName: CollectionName, items: T[]) => {
+      if (items.length === 0) return;
+      trackCloudWrite(batchUpsertToFirestore(colName, items));
+    },
+    [trackCloudWrite]
+  );
+
+  const deleteRecordFromCloud = useCallback(
+    (colName: CollectionName, id: string) => {
+      trackCloudWrite(deleteDocFromFirestore(colName, id));
+    },
+    [trackCloudWrite]
+  );
+
+  const batchDeleteRecordsFromCloud = useCallback(
+    (colName: CollectionName, ids: string[]) => {
+      if (ids.length === 0) return;
+      trackCloudWrite(batchDeleteFromFirestore(colName, ids));
+    },
+    [trackCloudWrite]
+  );
 
   useEffect(() => {
     let isCancelled = false;
+    let unsubWorkspace: (() => void) | null = null;
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       setAuthChecked(true);
 
+      if (unsubWorkspace) {
+        unsubWorkspace();
+        unsubWorkspace = null;
+      }
+
       if (!user || !user.emailVerified) {
+        clearKnownDocMeta();
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
@@ -180,58 +256,72 @@ export default function App() {
       setFirebaseSyncing(true);
 
       try {
-        const data = await fetchWorkspace();
+        await ensureWorkspaceSeeded(user);
         if (isCancelled) return;
-        applyWorkspaceData(data);
-        setWorkspaceSyncedOnce(true);
-        setFirebaseSyncing(false);
+
+        unsubWorkspace = subscribeWorkspaceCollections(user, {
+          onProjects: setProjects,
+          onBeneficiaries: setBeneficiaries,
+          onAttendances: setAttendances,
+          onAccompaniedGroups: setAccompaniedGroups,
+          onKnowledgeProducts: setKnowledgeProducts,
+          onStoriesOfChange: setStoriesOfChange,
+          onMediaCoverages: setMediaCoverages,
+          onLearnings: setLearnings,
+          onReports: setReports,
+          onUsers: setUsers,
+          onErrorReports: setErrorReports,
+          onInitialReady: () => {
+            if (!isCancelled) {
+              setWorkspaceSyncedOnce(true);
+              if (pendingWritesRef.current === 0) {
+                setFirebaseSyncing(false);
+              }
+            }
+          },
+        });
       } catch (err) {
         if (!isCancelled) {
           setFirebaseSyncing(false);
-          setFirebaseError(err instanceof Error ? err.message : 'Gagal memuat data.');
+          setFirebaseError(err instanceof Error ? err.message : 'Gagal menghubungkan ke Firebase.');
         }
       }
     });
 
     return () => {
       isCancelled = true;
+      if (unsubWorkspace) {
+        unsubWorkspace();
+      }
       unsubscribeAuth();
     };
   }, []);
 
   const isCloudConnected = Boolean(firebaseUser && firebaseUser.emailVerified);
 
-  // Automatic Public Portal loader so visitors in Preview & every browser see identical live data
+  // Real-time Public Portal Firestore listener so Preview & every browser/device display identical live data
   useEffect(() => {
     if (isCloudConnected) return;
-    let isCancelled = false;
-    fetchPublicPortal()
-      .then((data) => {
-        if (!isCancelled) {
-          setPublicSnapshot(data);
-          setPublicSnapshotLoaded(true);
-        }
-      })
-      .catch(() => {
-        if (!isCancelled) {
-          setPublicSnapshotLoaded(true);
-        }
-      });
+
+    const unsubscribePublic = subscribePublicPortalSnapshot((data) => {
+      setPublicSnapshot(data);
+      setPublicSnapshotLoaded(true);
+    });
+
     return () => {
-      isCancelled = true;
+      unsubscribePublic();
     };
-  }, [isCloudConnected, viewMode]);
+  }, [isCloudConnected]);
 
   const handleConnectAndFetchUsers = async (): Promise<UserAccount[] | null> => {
     setFirebaseError(null);
     setFirebaseSyncing(true);
     try {
-      const result = await connectAndFetchWorkspace();
+      const result = await connectFirebaseAndFetchUsers();
       setFirebaseUser(result.user);
-      applyWorkspaceData(result.workspace);
-      setWorkspaceSyncedOnce(true);
+      setUsers(result.users);
       setFirebaseSyncing(false);
-      return result.workspace.users;
+      return result.users;
     } catch (err) {
       setFirebaseSyncing(false);
       const msg = err instanceof Error ? err.message : '';
@@ -295,17 +385,22 @@ export default function App() {
   // Beneficiary Handlers
   const handleSaveBeneficiary = (beneficiaryData: Omit<Beneficiary, 'id'> | Beneficiary) => {
     let savedRecord: Beneficiary;
+    let nextBeneficiaries: Beneficiary[];
     if ('id' in beneficiaryData && beneficiaryData.id) {
       savedRecord = beneficiaryData as Beneficiary;
-      setBeneficiaries(prev => prev.map(b => b.id === savedRecord.id ? savedRecord : b));
+      nextBeneficiaries = beneficiaries.map(b => b.id === savedRecord.id ? savedRecord : b);
     } else {
       savedRecord = {
         ...beneficiaryData,
         id: `ben-${Date.now().toString().slice(-6)}`
       };
-      setBeneficiaries(prev => [savedRecord, ...prev]);
+      nextBeneficiaries = [savedRecord, ...beneficiaries];
     }
-    if (isCloudConnected) void upsertRecordToCloud('beneficiaries', savedRecord);
+    setBeneficiaries(nextBeneficiaries);
+    if (isCloudConnected) {
+      upsertRecordToCloud('beneficiaries', savedRecord);
+      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries });
+    }
     setEditingBeneficiary(null);
   };
 
@@ -316,22 +411,28 @@ export default function App() {
 
   const handleDeleteBeneficiary = (id: string) => {
     const removedAttendanceIds = attendances.filter(a => a.beneficiaryId === id).map(a => a.id);
-    setBeneficiaries(prev => prev.filter(b => b.id !== id));
-    setAttendances(prev => prev.filter(a => a.beneficiaryId !== id));
+    const nextBeneficiaries = beneficiaries.filter(b => b.id !== id);
+    const nextAttendances = attendances.filter(a => a.beneficiaryId !== id);
+    setBeneficiaries(nextBeneficiaries);
+    setAttendances(nextAttendances);
     if (isCloudConnected) {
-      void deleteRecordFromCloud('beneficiaries', id);
-      if (removedAttendanceIds.length > 0) void batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      deleteRecordFromCloud('beneficiaries', id);
+      if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries, attendances: nextAttendances });
     }
   };
 
   const handleDeleteMultipleBeneficiaries = (ids: string[]) => {
     const idSet = new Set(ids);
     const removedAttendanceIds = attendances.filter(a => idSet.has(a.beneficiaryId)).map(a => a.id);
-    setBeneficiaries(prev => prev.filter(b => !idSet.has(b.id)));
-    setAttendances(prev => prev.filter(a => !idSet.has(a.beneficiaryId)));
+    const nextBeneficiaries = beneficiaries.filter(b => !idSet.has(b.id));
+    const nextAttendances = attendances.filter(a => !idSet.has(a.beneficiaryId));
+    setBeneficiaries(nextBeneficiaries);
+    setAttendances(nextAttendances);
     if (isCloudConnected) {
-      void batchDeleteRecordsFromCloud('beneficiaries', ids);
-      if (removedAttendanceIds.length > 0) void batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      batchDeleteRecordsFromCloud('beneficiaries', ids);
+      if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries, attendances: nextAttendances });
     }
   };
 
@@ -345,20 +446,17 @@ export default function App() {
       id: `ben-imp-${timestamp}-${index + 1}`
     }));
 
-    setBeneficiaries(prev => {
-      let updatedList = [...prev];
+    let updatedList = [...beneficiaries];
+    if (updatedBeneficiariesData.length > 0) {
+      const updateMap = new Map(updatedBeneficiariesData.map(u => [u.id, u]));
+      updatedList = updatedList.map(item => updateMap.has(item.id) ? updateMap.get(item.id)! : item);
+    }
+    const nextBeneficiaries = [...newItems, ...updatedList];
+    setBeneficiaries(nextBeneficiaries);
 
-      // Update existing if any were merged
-      if (updatedBeneficiariesData.length > 0) {
-        const updateMap = new Map(updatedBeneficiariesData.map(u => [u.id, u]));
-        updatedList = updatedList.map(item => updateMap.has(item.id) ? updateMap.get(item.id)! : item);
-      }
-
-      // Prepend new unique beneficiaries
-      return [...newItems, ...updatedList];
-    });
     if (isCloudConnected) {
-      void batchUpsertRecordsToCloud('beneficiaries', [...newItems, ...updatedBeneficiariesData]);
+      batchUpsertRecordsToCloud('beneficiaries', [...newItems, ...updatedBeneficiariesData]);
+      syncPublicPortalAfterMutation({ beneficiaries: nextBeneficiaries });
     }
   };
 
@@ -367,19 +465,27 @@ export default function App() {
     setProjects(nextProjects);
     if (isCloudConnected) {
       const updated = nextProjects.find(p => p.id === projectId);
-      if (updated) void upsertRecordToCloud('projects', updated);
+      if (updated) {
+        upsertRecordToCloud('projects', updated);
+        syncPublicPortalAfterMutation({ projects: nextProjects });
+      }
     }
   };
 
   // Project Handlers
   const handleSaveProject = (projectData: Project) => {
-    if (projects.some(p => p.id === projectData.id)) {
-      setProjects(prev => prev.map(p => p.id === projectData.id ? projectData : p));
-    } else {
-      setProjects(prev => [...prev, projectData]);
+    const exists = projects.some(p => p.id === projectData.id);
+    const nextProjects = exists
+      ? projects.map(p => p.id === projectData.id ? projectData : p)
+      : [...projects, projectData];
+    setProjects(nextProjects);
+    if (!exists) {
       setSelectedProjectId(projectData.id);
     }
-    if (isCloudConnected) void upsertRecordToCloud('projects', projectData);
+    if (isCloudConnected) {
+      upsertRecordToCloud('projects', projectData);
+      syncPublicPortalAfterMutation({ projects: nextProjects });
+    }
     setEditingProject(null);
   };
 
@@ -397,11 +503,14 @@ export default function App() {
 
   const handleConfirmDeleteProject = (projectId: string) => {
     const removedAttendanceIds = attendances.filter(a => a.projectId === projectId).map(a => a.id);
-    setProjects(prev => prev.filter(p => p.id !== projectId));
-    setAttendances(prev => prev.filter(a => a.projectId !== projectId));
+    const nextProjects = projects.filter(p => p.id !== projectId);
+    const nextAttendances = attendances.filter(a => a.projectId !== projectId);
+    setProjects(nextProjects);
+    setAttendances(nextAttendances);
     if (isCloudConnected) {
-      void deleteRecordFromCloud('projects', projectId);
-      if (removedAttendanceIds.length > 0) void batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      deleteRecordFromCloud('projects', projectId);
+      if (removedAttendanceIds.length > 0) batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      syncPublicPortalAfterMutation({ projects: nextProjects, attendances: nextAttendances });
     }
     if (selectedProjectId === projectId) {
       setSelectedProjectId('all');
@@ -734,6 +843,7 @@ export default function App() {
 
   const handleDeleteActivity = (projectId: string, activityId: string) => {
     const removedAttendanceIds = attendances.filter(att => att.activityId === activityId).map(att => att.id);
+    const nextAttendances = attendances.filter(att => att.activityId !== activityId);
     updateProjectAndSync(projectId, p => ({
       ...p,
       outcomes: p.outcomes.map(oc => ({
@@ -744,9 +854,10 @@ export default function App() {
         }))
       }))
     }));
-    setAttendances(prev => prev.filter(att => att.activityId !== activityId));
+    setAttendances(nextAttendances);
     if (isCloudConnected && removedAttendanceIds.length > 0) {
-      void batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      syncPublicPortalAfterMutation({ attendances: nextAttendances });
     }
   };
 
@@ -835,55 +946,76 @@ export default function App() {
       ...attendanceData,
       id: `att-${Date.now().toString().slice(-6)}`
     };
-    setAttendances(prev => [newAtt, ...prev]);
-    if (isCloudConnected) void upsertRecordToCloud('attendances', newAtt);
+    const nextAttendances = [newAtt, ...attendances];
+    setAttendances(nextAttendances);
+    if (isCloudConnected) {
+      upsertRecordToCloud('attendances', newAtt);
+      syncPublicPortalAfterMutation({ attendances: nextAttendances });
+    }
     return { success: true, message: 'Peserta berhasil ditambahkan ke daftar hadir.' };
   };
 
   const handleRemoveAttendance = (attendanceId: string) => {
-    setAttendances(prev => prev.filter(a => a.id !== attendanceId));
-    if (isCloudConnected) void deleteRecordFromCloud('attendances', attendanceId);
+    const nextAttendances = attendances.filter(a => a.id !== attendanceId);
+    setAttendances(nextAttendances);
+    if (isCloudConnected) {
+      deleteRecordFromCloud('attendances', attendanceId);
+      syncPublicPortalAfterMutation({ attendances: nextAttendances });
+    }
   };
 
   const handleRestoreBackup = (backupData: any) => {
-    if (backupData.projects) {
-      setProjects(backupData.projects);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('projects', backupData.projects);
-    }
-    if (backupData.beneficiaries) {
-      setBeneficiaries(backupData.beneficiaries);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('beneficiaries', backupData.beneficiaries);
-    }
-    if (backupData.attendances) {
-      setAttendances(backupData.attendances);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('attendances', backupData.attendances);
-    }
-    if (backupData.accompaniedGroups) {
-      setAccompaniedGroups(backupData.accompaniedGroups);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('accompaniedGroups', backupData.accompaniedGroups);
-    }
-    if (backupData.knowledgeProducts) {
-      setKnowledgeProducts(backupData.knowledgeProducts);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('knowledgeProducts', backupData.knowledgeProducts);
-    }
-    if (backupData.storiesOfChange) {
-      setStoriesOfChange(backupData.storiesOfChange);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('storiesOfChange', backupData.storiesOfChange);
-    }
-    if (backupData.mediaCoverages) {
-      setMediaCoverages(backupData.mediaCoverages);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('mediaCoverages', backupData.mediaCoverages);
-    }
-    if (backupData.learnings) {
-      setLearnings(backupData.learnings);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('learnings', backupData.learnings);
-    }
-    if (backupData.reports) {
-      setReports(backupData.reports);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('reports', backupData.reports);
-    } else if (backupData.deliverables) {
-      setReports(backupData.deliverables);
-      if (isCloudConnected) void batchUpsertRecordsToCloud('reports', backupData.deliverables);
+    const normalized: Partial<WorkspaceData> = {
+      ...(backupData.projects ? { projects: backupData.projects } : {}),
+      ...(backupData.beneficiaries ? { beneficiaries: backupData.beneficiaries } : {}),
+      ...(backupData.attendances ? { attendances: backupData.attendances } : {}),
+      ...(backupData.accompaniedGroups ? { accompaniedGroups: backupData.accompaniedGroups } : {}),
+      ...(backupData.knowledgeProducts ? { knowledgeProducts: backupData.knowledgeProducts } : {}),
+      ...(backupData.storiesOfChange ? { storiesOfChange: backupData.storiesOfChange } : {}),
+      ...(backupData.mediaCoverages ? { mediaCoverages: backupData.mediaCoverages } : {}),
+      ...(backupData.learnings ? { learnings: backupData.learnings } : {}),
+      ...(backupData.reports
+        ? { reports: backupData.reports }
+        : backupData.deliverables
+        ? { reports: backupData.deliverables }
+        : {}),
+    };
+
+    if (normalized.projects) setProjects(normalized.projects);
+    if (normalized.beneficiaries) setBeneficiaries(normalized.beneficiaries);
+    if (normalized.attendances) setAttendances(normalized.attendances);
+    if (normalized.accompaniedGroups) setAccompaniedGroups(normalized.accompaniedGroups);
+    if (normalized.knowledgeProducts) setKnowledgeProducts(normalized.knowledgeProducts);
+    if (normalized.storiesOfChange) setStoriesOfChange(normalized.storiesOfChange);
+    if (normalized.mediaCoverages) setMediaCoverages(normalized.mediaCoverages);
+    if (normalized.learnings) setLearnings(normalized.learnings);
+    if (normalized.reports) setReports(normalized.reports);
+
+    if (isCloudConnected) {
+      const writeOps: Promise<void>[] = [];
+      if (normalized.projects?.length) writeOps.push(batchUpsertToFirestore('projects', normalized.projects));
+      if (normalized.beneficiaries?.length) writeOps.push(batchUpsertToFirestore('beneficiaries', normalized.beneficiaries));
+      if (normalized.attendances?.length) writeOps.push(batchUpsertToFirestore('attendances', normalized.attendances));
+      if (normalized.accompaniedGroups?.length) writeOps.push(batchUpsertToFirestore('accompaniedGroups', normalized.accompaniedGroups));
+      if (normalized.knowledgeProducts?.length) writeOps.push(batchUpsertToFirestore('knowledgeProducts', normalized.knowledgeProducts));
+      if (normalized.storiesOfChange?.length) writeOps.push(batchUpsertToFirestore('storiesOfChange', normalized.storiesOfChange));
+      if (normalized.mediaCoverages?.length) writeOps.push(batchUpsertToFirestore('mediaCoverages', normalized.mediaCoverages));
+      if (normalized.learnings?.length) writeOps.push(batchUpsertToFirestore('learnings', normalized.learnings));
+      if (normalized.reports?.length) writeOps.push(batchUpsertToFirestore('reports', normalized.reports));
+
+      const publicOverrides: Partial<PublicPortalData> = {
+        ...(normalized.projects ? { projects: normalized.projects } : {}),
+        ...(normalized.beneficiaries ? { beneficiaries: normalized.beneficiaries } : {}),
+        ...(normalized.attendances ? { attendances: normalized.attendances } : {}),
+        ...(normalized.knowledgeProducts ? { knowledgeProducts: normalized.knowledgeProducts } : {}),
+        ...(normalized.storiesOfChange ? { storiesOfChange: normalized.storiesOfChange } : {}),
+        ...(normalized.mediaCoverages ? { mediaCoverages: normalized.mediaCoverages } : {}),
+        ...(normalized.learnings ? { learnings: normalized.learnings } : {}),
+      };
+      if (writeOps.length > 0) {
+        trackCloudWrite(Promise.all(writeOps));
+      }
+      syncPublicPortalAfterMutation(publicOverrides);
     }
   };
 
@@ -894,12 +1026,12 @@ export default function App() {
       ? { ...item, updatedAt: new Date().toISOString() }
       : { ...item, createdAt: item.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() };
     setReports(prev => (exists ? prev.map(d => d.id === item.id ? savedItem : d) : [savedItem, ...prev]));
-    if (isCloudConnected) void upsertRecordToCloud('reports', savedItem);
+    if (isCloudConnected) upsertRecordToCloud('reports', savedItem);
   };
 
   const handleDeleteReport = (id: string) => {
     setReports(prev => prev.filter(d => d.id !== id));
-    if (isCloudConnected) void deleteRecordFromCloud('reports', id);
+    if (isCloudConnected) deleteRecordFromCloud('reports', id);
   };
 
   const handleUpdateReportStatus = (id: string, status: ReportStatus, reviewNotes?: string) => {
@@ -912,59 +1044,91 @@ export default function App() {
       updatedAt: new Date().toISOString()
     };
     setReports(prev => prev.map(d => (d.id === id ? updatedItem : d)));
-    if (isCloudConnected) void upsertRecordToCloud('reports', updatedItem);
+    if (isCloudConnected) upsertRecordToCloud('reports', updatedItem);
   };
 
   // Learning Matrix Handlers
   const handleSaveLearning = (item: ProjectLearning) => {
     const exists = learnings.some(l => l.id === item.id);
     const savedItem: ProjectLearning = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    setLearnings(prev => (exists ? prev.map(l => l.id === item.id ? savedItem : l) : [savedItem, ...prev]));
-    if (isCloudConnected) void upsertRecordToCloud('learnings', savedItem);
+    const nextLearnings = exists ? learnings.map(l => l.id === item.id ? savedItem : l) : [savedItem, ...learnings];
+    setLearnings(nextLearnings);
+    if (isCloudConnected) {
+      upsertRecordToCloud('learnings', savedItem);
+      syncPublicPortalAfterMutation({ learnings: nextLearnings });
+    }
   };
 
   const handleDeleteLearning = (id: string) => {
-    setLearnings(prev => prev.filter(l => l.id !== id));
-    if (isCloudConnected) void deleteRecordFromCloud('learnings', id);
+    const nextLearnings = learnings.filter(l => l.id !== id);
+    setLearnings(nextLearnings);
+    if (isCloudConnected) {
+      deleteRecordFromCloud('learnings', id);
+      syncPublicPortalAfterMutation({ learnings: nextLearnings });
+    }
   };
 
   // Publication Handlers: Knowledge Products
   const handleSaveKnowledgeProduct = (item: KnowledgeProduct) => {
     const exists = knowledgeProducts.some(k => k.id === item.id);
     const savedItem: KnowledgeProduct = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    setKnowledgeProducts(prev => (exists ? prev.map(k => k.id === item.id ? savedItem : k) : [savedItem, ...prev]));
-    if (isCloudConnected) void upsertRecordToCloud('knowledgeProducts', savedItem);
+    const nextProducts = exists ? knowledgeProducts.map(k => k.id === item.id ? savedItem : k) : [savedItem, ...knowledgeProducts];
+    setKnowledgeProducts(nextProducts);
+    if (isCloudConnected) {
+      upsertRecordToCloud('knowledgeProducts', savedItem);
+      syncPublicPortalAfterMutation({ knowledgeProducts: nextProducts });
+    }
   };
 
   const handleDeleteKnowledgeProduct = (id: string) => {
-    setKnowledgeProducts(prev => prev.filter(k => k.id !== id));
-    if (isCloudConnected) void deleteRecordFromCloud('knowledgeProducts', id);
+    const nextProducts = knowledgeProducts.filter(k => k.id !== id);
+    setKnowledgeProducts(nextProducts);
+    if (isCloudConnected) {
+      deleteRecordFromCloud('knowledgeProducts', id);
+      syncPublicPortalAfterMutation({ knowledgeProducts: nextProducts });
+    }
   };
 
   // Publication Handlers: Stories of Change
   const handleSaveStoryOfChange = (item: StoryOfChange) => {
     const exists = storiesOfChange.some(s => s.id === item.id);
     const savedItem: StoryOfChange = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    setStoriesOfChange(prev => (exists ? prev.map(s => s.id === item.id ? savedItem : s) : [savedItem, ...prev]));
-    if (isCloudConnected) void upsertRecordToCloud('storiesOfChange', savedItem);
+    const nextStories = exists ? storiesOfChange.map(s => s.id === item.id ? savedItem : s) : [savedItem, ...storiesOfChange];
+    setStoriesOfChange(nextStories);
+    if (isCloudConnected) {
+      upsertRecordToCloud('storiesOfChange', savedItem);
+      syncPublicPortalAfterMutation({ storiesOfChange: nextStories });
+    }
   };
 
   const handleDeleteStoryOfChange = (id: string) => {
-    setStoriesOfChange(prev => prev.filter(s => s.id !== id));
-    if (isCloudConnected) void deleteRecordFromCloud('storiesOfChange', id);
+    const nextStories = storiesOfChange.filter(s => s.id !== id);
+    setStoriesOfChange(nextStories);
+    if (isCloudConnected) {
+      deleteRecordFromCloud('storiesOfChange', id);
+      syncPublicPortalAfterMutation({ storiesOfChange: nextStories });
+    }
   };
 
   // Publication Handlers: Media Coverage
   const handleSaveMediaCoverage = (item: MediaCoverage) => {
     const exists = mediaCoverages.some(m => m.id === item.id);
     const savedItem: MediaCoverage = exists ? { ...item, updatedAt: new Date().toISOString() } : item;
-    setMediaCoverages(prev => (exists ? prev.map(m => m.id === item.id ? savedItem : m) : [savedItem, ...prev]));
-    if (isCloudConnected) void upsertRecordToCloud('mediaCoverages', savedItem);
+    const nextMedia = exists ? mediaCoverages.map(m => m.id === item.id ? savedItem : m) : [savedItem, ...mediaCoverages];
+    setMediaCoverages(nextMedia);
+    if (isCloudConnected) {
+      upsertRecordToCloud('mediaCoverages', savedItem);
+      syncPublicPortalAfterMutation({ mediaCoverages: nextMedia });
+    }
   };
 
   const handleDeleteMediaCoverage = (id: string) => {
-    setMediaCoverages(prev => prev.filter(m => m.id !== id));
-    if (isCloudConnected) void deleteRecordFromCloud('mediaCoverages', id);
+    const nextMedia = mediaCoverages.filter(m => m.id !== id);
+    setMediaCoverages(nextMedia);
+    if (isCloudConnected) {
+      deleteRecordFromCloud('mediaCoverages', id);
+      syncPublicPortalAfterMutation({ mediaCoverages: nextMedia });
+    }
   };
 
   // User Management Handlers
@@ -1420,11 +1584,12 @@ export default function App() {
 
     setProjects(nextProjects);
     if (isCloudConnected && changedProjects.length > 0) {
-      void batchUpsertRecordsToCloud('projects', changedProjects);
+      batchUpsertRecordsToCloud('projects', changedProjects);
+      syncPublicPortalAfterMutation({ projects: nextProjects });
     }
   };
 
-  // If in Public Visitor Mode, render strictly from Cloud SQL API (or authenticated live state)
+  // If in Public Visitor Mode, render strictly from Firebase Firestore real-time snapshot (or authenticated live state)
   if (viewMode === 'public') {
     const waitingForPublicDb = isCloudConnected ? !workspaceSyncedOnce : !publicSnapshotLoaded;
     if (waitingForPublicDb) {

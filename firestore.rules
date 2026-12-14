@@ -469,7 +469,7 @@ service cloud.firestore {
     }
 
     match /workspaceMeta/{workspaceId} {
-      allow get: if isValidId(workspaceId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(workspaceId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(workspaceId) && isEmailVerified() && isValidWorkspaceMeta(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == workspaceId;
       allow update: if isValidId(workspaceId) && isEmailVerified() && isValidWorkspaceMeta(incoming()) && hasImmutableOwnerAndTimestamps() && (isAdmin() || (isOwner(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'lastSyncedByEmail', 'updatedAt'])));
@@ -477,7 +477,7 @@ service cloud.firestore {
     }
 
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(projectId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(projectId) && isEmailVerified() && isValidProject(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == projectId;
       allow update: if isValidId(projectId) && isEmailVerified() && isValidProject(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -491,7 +491,7 @@ service cloud.firestore {
     }
 
     match /beneficiaries/{beneficiaryId} {
-      allow get: if isValidId(beneficiaryId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(beneficiaryId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(beneficiaryId) && isEmailVerified() && isValidBeneficiary(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == beneficiaryId;
       allow update: if isValidId(beneficiaryId) && isEmailVerified() && isValidBeneficiary(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -507,7 +507,7 @@ service cloud.firestore {
     }
 
     match /attendances/{attendanceId} {
-      allow get: if isValidId(attendanceId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(attendanceId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(attendanceId) && isEmailVerified() && isValidAttendance(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == attendanceId;
       allow update: if isValidId(attendanceId) && isEmailVerified() && isValidAttendance(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -520,7 +520,7 @@ service cloud.firestore {
     }
 
     match /accompaniedGroups/{groupId} {
-      allow get: if isValidId(groupId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(groupId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(groupId) && isEmailVerified() && isValidAccompaniedGroup(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == groupId;
       allow update: if isValidId(groupId) && isEmailVerified() && isValidAccompaniedGroup(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -535,7 +535,7 @@ service cloud.firestore {
     }
 
     match /knowledgeProducts/{productId} {
-      allow get: if isValidId(productId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(productId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(productId) && isEmailVerified() && isValidKnowledgeProduct(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == productId;
       allow update: if isValidId(productId) && isEmailVerified() && isValidKnowledgeProduct(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -549,7 +549,7 @@ service cloud.firestore {
     }
 
     match /storiesOfChange/{storyId} {
-      allow get: if isValidId(storyId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(storyId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(storyId) && isEmailVerified() && isValidStoryOfChange(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == storyId;
       allow update: if isValidId(storyId) && isEmailVerified() && isValidStoryOfChange(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -563,7 +563,7 @@ service cloud.firestore {
     }
 
     match /mediaCoverages/{mediaId} {
-      allow get: if isValidId(mediaId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(mediaId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(mediaId) && isEmailVerified() && isValidMediaCoverage(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == mediaId;
       allow update: if isValidId(mediaId) && isEmailVerified() && isValidMediaCoverage(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -576,7 +576,7 @@ service cloud.firestore {
     }
 
     match /learnings/{learningId} {
-      allow get: if isValidId(learningId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(learningId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(learningId) && isEmailVerified() && isValidProjectLearning(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == learningId;
       allow update: if isValidId(learningId) && isEmailVerified() && isValidProjectLearning(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -590,7 +590,7 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow get: if isValidId(reportId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(reportId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(reportId) && isEmailVerified() && isValidReportItem(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == reportId;
       allow update: if isValidId(reportId) && isEmailVerified() && isValidReportItem(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -605,7 +605,7 @@ service cloud.firestore {
     }
 
     match /appUsers/{appUserId} {
-      allow get: if isValidId(appUserId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(appUserId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(appUserId) && isEmailVerified() && isValidAppUser(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == appUserId;
       allow update: if isValidId(appUserId) && isEmailVerified() && isValidAppUser(incoming()) && hasImmutableOwnerAndTimestamps() && (
@@ -618,7 +618,7 @@ service cloud.firestore {
     }
 
     match /errorReports/{errorId} {
-      allow get: if isValidId(errorId) && isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(errorId) && isEmailVerified() && (resource == null || existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isEmailVerified() && (resource.data.ownerUid == request.auth.uid || isTokenAdmin());
       allow create: if isValidId(errorId) && isEmailVerified() && isValidErrorReport(incoming()) && hasCreationIdentityAndTimestamps() && incoming().id == errorId;
       allow update: if isValidId(errorId) && isEmailVerified() && isValidErrorReport(incoming()) && hasImmutableOwnerAndTimestamps() && (
