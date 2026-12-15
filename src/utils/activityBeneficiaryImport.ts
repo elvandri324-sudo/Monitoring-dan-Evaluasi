@@ -40,6 +40,8 @@ export interface BttCompactRow {
   dif?: string; // Levels of Difficulty
   dt?: string; // ISO date YYYY-MM-DD
   dtRaw?: string; // e.g. #############
+  ag?: string; // Canonical BTT activity group ID (btt-001..btt-118)
+  lg?: string; // Legacy date key for preserving existing Firestore activity IDs
 }
 
 export function fnv1aHash(input: string): string {
@@ -243,6 +245,8 @@ export function bttRowsToRawRecords(rows: BttCompactRow[]): Record<string, any>[
     Activity: r.act,
     'Activity Date': r.dt || r.dtRaw || '#############',
     Location: r.loc,
+    ...(r.ag ? { __activityGroup: r.ag } : {}),
+    ...(r.lg ? { __legacyDateKey: r.lg } : {}),
   }));
 }
 
@@ -294,6 +298,7 @@ export interface PlannedActivityImport {
   activityKey: string;
   title: string;
   startDate: string;
+  endDate: string;
   hasMissingOriginalDate: boolean;
   location: string;
   regency: string;
@@ -401,12 +406,14 @@ export function analyzeActivityBeneficiaryImport(
 
   // Index existing activities in target project (if project exists)
   const targetProject = existingProjects.find((p) => p.id === options.targetProjectId);
+  const existingActsById = new Map<string, Activity>();
   const existingActsByTitleDate = new Map<string, Activity>();
   const existingActsByTitleOnly = new Map<string, Activity>();
   if (targetProject) {
     for (const oc of targetProject.outcomes || []) {
       for (const op of oc.outputs || []) {
         for (const act of op.activities || []) {
+          existingActsById.set(act.id, act);
           const kTitleDate = `${normalizeText(act.title)}::${act.startDate}`;
           const kTitleOnly = normalizeText(act.title);
           if (!existingActsByTitleDate.has(kTitleDate)) existingActsByTitleDate.set(kTitleDate, act);
@@ -441,6 +448,7 @@ export function analyzeActivityBeneficiaryImport(
       activityKey: string;
       title: string;
       startDate: string;
+      endDate: string;
       hasMissingOriginalDate: boolean;
       location: string;
       regency: string;
@@ -628,7 +636,10 @@ export function analyzeActivityBeneficiaryImport(
     const rawActDate = findField(raw, ['activitydate', 'tanggalkegiatan', 'tanggal', 'date', 'waktu']);
     const parsedDate = parseFlexibleDate(rawActDate);
 
-    const baseActivityKey = `${normalizeText(activityTitle)}::${parsedDate.isoDate || 'nodate'}`;
+    const rawActivityGroup = raw.__activityGroup ? String(raw.__activityGroup).trim() : '';
+    const legacyDateKey = raw.__legacyDateKey ? String(raw.__legacyDateKey).trim() : '';
+    const titleDateKey = `${normalizeText(activityTitle)}::${parsedDate.isoDate || 'nodate'}`;
+    const baseActivityKey = rawActivityGroup ? `btt::${rawActivityGroup}` : titleDateKey;
     const overrideDate = options.activityDateOverrides?.[baseActivityKey];
     const resolvedDate = overrideDate || parsedDate.isoDate || defaultDate;
 
@@ -692,13 +703,18 @@ export function analyzeActivityBeneficiaryImport(
       return;
     }
 
-    // 1. Resolve Activity uniquely by Title + Date (merging slight location wording diffs on the same day)
+    // 1. Resolve Activity uniquely by Group/Title + Date (preserving multi-day date ranges & existing IDs)
     let actEntry = fileActMap.get(baseActivityKey);
     if (!actEntry) {
+      const legacyIdCandidate = legacyDateKey
+        ? `imp-act-${fnv1aHash(`${options.targetProjectId}::${normalizeText(activityTitle)}::${legacyDateKey}`)}`
+        : '';
+      const matchedByLegacyId = legacyIdCandidate ? existingActsById.get(legacyIdCandidate) : undefined;
       const matchedTitleDate = existingActsByTitleDate.get(
         `${normalizeText(activityTitle)}::${resolvedDate}`
       );
       const matchedActivity =
+        matchedByLegacyId ||
         matchedTitleDate ||
         (parsedDate.hasMissingOrMaskedDate
           ? existingActsByTitleOnly.get(normalizeText(activityTitle))
@@ -706,12 +722,13 @@ export function analyzeActivityBeneficiaryImport(
 
       const deterministicActId = matchedActivity
         ? matchedActivity.id
-        : `imp-act-${fnv1aHash(`${options.targetProjectId}::${baseActivityKey}`)}`;
+        : legacyIdCandidate || `imp-act-${fnv1aHash(`${options.targetProjectId}::${baseActivityKey}`)}`;
 
       actEntry = {
         activityKey: baseActivityKey,
         title: activityTitle,
         startDate: resolvedDate,
+        endDate: resolvedDate,
         hasMissingOriginalDate: parsedDate.hasMissingOrMaskedDate,
         location: activityLocation,
         regency,
@@ -725,13 +742,26 @@ export function analyzeActivityBeneficiaryImport(
         duplicateAttendancesAvoided: 0,
       };
       fileActMap.set(baseActivityKey, actEntry);
-    } else if (
-      activityLocation &&
-      !actEntry.location.toLowerCase().includes(activityLocation.toLowerCase())
-    ) {
-      const combinedLoc = `${actEntry.location} / ${activityLocation}`;
-      if (combinedLoc.length <= 180) {
-        actEntry.location = combinedLoc;
+    } else {
+      if (resolvedDate) {
+        if (!actEntry.startDate || resolvedDate < actEntry.startDate) {
+          actEntry.startDate = resolvedDate;
+        }
+        if (!actEntry.endDate || resolvedDate > actEntry.endDate) {
+          actEntry.endDate = resolvedDate;
+        }
+      }
+      if (!parsedDate.hasMissingOrMaskedDate) {
+        actEntry.hasMissingOriginalDate = false;
+      }
+      if (
+        activityLocation &&
+        !actEntry.location.toLowerCase().includes(activityLocation.toLowerCase())
+      ) {
+        const combinedLoc = `${actEntry.location} / ${activityLocation}`;
+        if (combinedLoc.length <= 180) {
+          actEntry.location = combinedLoc;
+        }
       }
     }
     actEntry.rawRowCount++;
@@ -909,6 +939,7 @@ export function analyzeActivityBeneficiaryImport(
     activityKey: a.activityKey,
     title: a.title,
     startDate: a.startDate,
+    endDate: a.endDate || a.startDate,
     hasMissingOriginalDate: a.hasMissingOriginalDate,
     location: a.location,
     regency: a.regency,
@@ -998,7 +1029,7 @@ export function buildProjectWithImportedActivities(
       province: pa.province,
       regency: pa.regency,
       startDate: pa.startDate,
-      endDate: pa.startDate,
+      endDate: pa.endDate || pa.startDate,
       budgetAllocated: 0,
       budgetSpent: 0,
       status: 'Selesai',
@@ -1132,7 +1163,7 @@ export function buildProjectWithImportedActivities(
     province: pa.province,
     regency: pa.regency,
     startDate: pa.startDate,
-    endDate: pa.startDate,
+    endDate: pa.endDate || pa.startDate,
     budgetAllocated: 0,
     budgetSpent: 0,
     status: 'Selesai',
@@ -1470,11 +1501,10 @@ export function reconcileDuplicateImportedActivities(
 }
 
 /**
- * Reconciles imported BTT activity dates against exact dates from `bttDataset.json`:
- * - Activities with an explicit date in BTT PDF retain/restore that exact ISO date.
- * - Activities whose date was masked (`#############`) in BTT PDF and currently hold
- *   the legacy fabricated fallback `'2025-07-01'` are cleared to `''` (preserving any
- *   custom date already entered manually by the user).
+ * Reconciles imported BTT activities against the canonical 118 activities from `bttDataset.json`:
+ * - Restores/updates exact `title`, `startDate`, `endDate` (including multi-day ranges), and `location`.
+ * - Preserves existing `imp-act-*` activity IDs in Cloud Firestore so all 4,400+ attendance links stay intact.
+ * - Clears legacy fabricated `'2025-07-01'` fallback on activities whose date is still `#############` in the PDF.
  */
 export function reconcileBttActivityDates(
   projects: Project[],
@@ -1486,29 +1516,76 @@ export function reconcileBttActivityDates(
   clearedCount: number;
   restoredCount: number;
 } {
-  const uniqueGroups: { normTitle: string; rawDt: string }[] = [];
-  const seenKeys = new Set<string>();
+  interface CanonicalBttGroup {
+    ag: string;
+    title: string;
+    normTitle: string;
+    startDate: string;
+    endDate: string;
+    location: string;
+    legacyKey: string;
+  }
+
+  const groupMap = new Map<string, CanonicalBttGroup>();
+  const titleCounts = new Map<string, number>();
 
   for (const r of bttRows) {
-    const normTitle = normalizeText(r.act || '');
+    const rawTitle = (r.act || '').trim();
+    const normTitle = normalizeText(rawTitle);
     if (!normTitle) continue;
     const rawDt = r.dt || '';
-    const key = `${normTitle}::${rawDt || 'nodate'}`;
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      uniqueGroups.push({ normTitle, rawDt });
+    const groupKey = r.ag ? `ag::${r.ag}` : `${normTitle}::${rawDt || 'nodate'}`;
+    let grp = groupMap.get(groupKey);
+    if (!grp) {
+      grp = {
+        ag: r.ag || '',
+        title: rawTitle,
+        normTitle,
+        startDate: rawDt,
+        endDate: rawDt,
+        location: (r.loc || '').trim(),
+        legacyKey: r.lg || rawDt || 'nodate',
+      };
+      groupMap.set(groupKey, grp);
+      titleCounts.set(normTitle, (titleCounts.get(normTitle) || 0) + 1);
+    } else {
+      if (rawDt) {
+        if (!grp.startDate || rawDt < grp.startDate) grp.startDate = rawDt;
+        if (!grp.endDate || rawDt > grp.endDate) grp.endDate = rawDt;
+      }
+      const loc = (r.loc || '').trim();
+      if (loc && !grp.location.toLowerCase().includes(loc.toLowerCase())) {
+        const combined = grp.location ? `${grp.location} / ${loc}` : loc;
+        if (combined.length <= 180) {
+          grp.location = combined;
+        }
+      }
     }
   }
 
+  const canonicalGroups = Array.from(groupMap.values());
   const changedProjects: Project[] = [];
   let clearedCount = 0;
   let restoredCount = 0;
 
   const updatedProjects = projects.map((proj) => {
-    const expectedDateById = new Map<string, string>();
-    for (const g of uniqueGroups) {
-      const detId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.rawDt || 'nodate'}`)}`;
-      expectedDateById.set(detId, g.rawDt);
+    const expectedById = new Map<string, CanonicalBttGroup>();
+    for (const g of canonicalGroups) {
+      const legacyId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.legacyKey}`)}`;
+      expectedById.set(legacyId, g);
+
+      const newId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.startDate || 'nodate'}`)}`;
+      if (!expectedById.has(newId)) expectedById.set(newId, g);
+
+      if (g.ag) {
+        const agId = `imp-act-${fnv1aHash(`${proj.id}::btt::${g.ag}`)}`;
+        if (!expectedById.has(agId)) expectedById.set(agId, g);
+      }
+
+      if ((titleCounts.get(g.normTitle) || 0) === 1) {
+        const nodateId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::nodate`)}`;
+        if (!expectedById.has(nodateId)) expectedById.set(nodateId, g);
+      }
     }
 
     let projectChanged = false;
@@ -1517,32 +1594,44 @@ export function reconcileBttActivityDates(
       outputs: (oc.outputs || []).map((op) => ({
         ...op,
         activities: (op.activities || []).map((act) => {
-          if (!expectedDateById.has(act.id)) return act;
-          const expectedDate = expectedDateById.get(act.id) || '';
+          const expected = expectedById.get(act.id);
+          if (!expected) return act;
+
+          let nextAct = act;
+          let actUpdated = false;
+
+          if (expected.title && act.title !== expected.title) {
+            nextAct = { ...nextAct, title: expected.title };
+            actUpdated = true;
+          }
+
+          if (expected.location && act.location !== expected.location) {
+            nextAct = { ...nextAct, location: expected.location };
+            actUpdated = true;
+          }
 
           // Masked in BTT PDF (#############) and still holding legacy fabricated 2025-07-01 fallback
-          if (!expectedDate && act.startDate === '2025-07-01') {
-            projectChanged = true;
+          if (!expected.startDate && act.startDate === '2025-07-01') {
+            nextAct = { ...nextAct, startDate: '', endDate: '' };
+            actUpdated = true;
             clearedCount++;
-            return {
-              ...act,
-              startDate: '',
-              endDate: '',
+          } else if (
+            expected.startDate &&
+            (act.startDate !== expected.startDate || (act.endDate || '') !== expected.endDate)
+          ) {
+            nextAct = {
+              ...nextAct,
+              startDate: expected.startDate,
+              endDate: expected.endDate,
             };
-          }
-
-          // Explicit date in BTT PDF that differs from stored empty or legacy fallback date
-          if (expectedDate && (!act.startDate || (act.startDate === '2025-07-01' && expectedDate !== '2025-07-01'))) {
-            projectChanged = true;
+            actUpdated = true;
             restoredCount++;
-            return {
-              ...act,
-              startDate: expectedDate,
-              endDate: expectedDate,
-            };
           }
 
-          return act;
+          if (actUpdated) {
+            projectChanged = true;
+          }
+          return nextAct;
         }),
       })),
     }));

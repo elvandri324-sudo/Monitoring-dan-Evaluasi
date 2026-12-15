@@ -106,12 +106,13 @@ export default function BeneficiaryDatabase({
 
   // Activity date/month index for filtering beneficiaries by activity participation date
   const activityDateInfoById = useMemo(() => {
-    const map = new Map<string, { startDate: string; endDate: string }>();
+    const map = new Map<string, { title: string; startDate: string; endDate: string }>();
     for (const proj of projects) {
       for (const oc of proj.outcomes || []) {
         for (const op of oc.outputs || []) {
           for (const act of op.activities || []) {
             map.set(act.id, {
+              title: act.title,
               startDate: act.startDate ? act.startDate.slice(0, 10) : '',
               endDate: (act.endDate || act.startDate || '').slice(0, 10),
             });
@@ -1364,13 +1365,26 @@ export default function BeneficiaryDatabase({
               {detailAttendances.length > 0 ? (
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                   {detailAttendances.map(att => {
+                    const actInfo = activityDateInfoById.get(att.activityId);
+                    const dateDisplay = actInfo
+                      ? actInfo.startDate
+                        ? actInfo.endDate && actInfo.endDate !== actInfo.startDate
+                          ? `${actInfo.startDate} s/d ${actInfo.endDate}`
+                          : actInfo.startDate
+                        : isId
+                        ? 'Belum tertera (###)'
+                        : 'Not specified'
+                      : att.attendanceDate;
                     return (
                       <div key={att.id} className="p-2.5 rounded-xl bg-orange-50/30 border border-orange-100 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-slate-800">{att.roleInActivity}</span>
-                          <span className="text-[10px] text-slate-400">{att.attendanceDate}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800">{actInfo?.title || att.roleInActivity}</span>
+                          <span className="text-[10px] text-slate-500 whitespace-nowrap tabular-nums">{dateDisplay}</span>
                         </div>
-                        <p className="text-[11px] text-slate-600 mt-0.5">{att.notes}</p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          <span className="font-semibold text-orange-800">{att.roleInActivity}</span>
+                          {att.notes ? ` · ${att.notes}` : ''}
+                        </p>
                         <span className="text-[10px] text-emerald-700 font-medium">{isId ? 'Verifikator' : 'Verified by'}: {att.verifiedBy || 'M&E'}</span>
                       </div>
                     );

@@ -256,7 +256,7 @@ export default function ImportCenter({
       const converted = bttRowsToRawRecords(compactRows);
       resetPreviewFilters();
       setRawRows(converted);
-      setSourceLabel('BTT_5c174602.pdf (Dataset Terlampir — 4.440 baris)');
+      setSourceLabel('BTT.pdf (Dataset Terlampir — 4.440 baris, 118 kegiatan)');
       setSourceType('btt');
       setPreviewSubTab('activities');
 
@@ -548,12 +548,12 @@ export default function ImportCenter({
             </div>
 
             <h3 className="text-sm font-bold text-slate-900">
-              BTT_5c174602.pdf — Maluku Tengah & Sekitarnya
+              BTT.pdf — Maluku Tengah & Sekitarnya
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               {isId
-                ? 'Dataset berisi 4.440 baris daftar hadir lapangan. Hasil rekonsiliasi otomatis: 3.211 individu unik, 118 kegiatan unik, dan 4.416 presensi valid (menggabungkan 1.229 kemunculan berulang & menolak 24 entri ganda).'
-                : 'Contains 4,440 field attendance rows. Reconciled into 3,211 unique individuals, 118 unique activities, and 4,416 valid attendances.'}
+                ? 'Dataset berisi 4.440 baris daftar hadir lapangan. Hasil rekonsiliasi otomatis: 3.211 individu unik, 118 kegiatan unik, dan 4.415 presensi valid (menggabungkan 1.229 kemunculan berulang & menolak 25 entri ganda).'
+                : 'Contains 4,440 field attendance rows. Reconciled into 3,211 unique individuals, 118 unique activities, and 4,415 valid attendances.'}
             </p>
           </div>
 
@@ -1008,6 +1008,11 @@ export default function ImportCenter({
                                     : 'border-orange-200 bg-white text-slate-800'
                                 }`}
                               />
+                              {act.endDate && act.endDate !== act.startDate && !activityDateOverrides[act.activityKey] && (
+                                <span className="text-[10px] text-slate-500 font-medium tabular-nums">
+                                  s/d {act.endDate}
+                                </span>
+                              )}
                               {act.hasMissingOriginalDate && (
                                 <span className="text-[10px] text-amber-700 font-medium">
                                   {isId

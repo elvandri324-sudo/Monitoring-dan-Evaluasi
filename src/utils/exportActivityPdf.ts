@@ -429,11 +429,18 @@ export function exportActivitiesByOutputToPDF(
 
     group.items.forEach(({ item, participantCount, femaleCount, maleCount }, idx) => {
       const act = item.activity;
+      const actDateDisplay = act.startDate
+        ? act.endDate && act.endDate !== act.startDate
+          ? `${act.startDate} s/d ${act.endDate}`
+          : act.startDate
+        : isId
+        ? 'Belum tertera'
+        : 'Not specified';
       tableRows.push([
         String(idx + 1),
         act.code,
         act.title,
-        act.startDate || (isId ? 'Belum tertera' : 'Not specified'),
+        actDateDisplay,
         [act.location, act.regency].filter(Boolean).join(', ') || '-',
         act.status,
         `${femaleCount} P / ${maleCount} L`,
@@ -461,8 +468,8 @@ export function exportActivitiesByOutputToPDF(
     columnStyles: {
       0: { cellWidth: 10, halign: 'center' },
       1: { cellWidth: 24, fontStyle: 'bold' },
-      2: { cellWidth: 85 },
-      3: { cellWidth: 24 },
+      2: { cellWidth: 75 },
+      3: { cellWidth: 34 },
       4: { cellWidth: 55 },
       5: { cellWidth: 24 },
       6: { cellWidth: 25, halign: 'center' },

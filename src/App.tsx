@@ -1453,7 +1453,7 @@ export default function App() {
     batchDeleteRecordsFromCloud,
   ]);
 
-  // One-time reconciliation to clear legacy fabricated '2025-07-01' fallback on BTT activities whose PDF date was '#############'
+  // Reconcile Cloud Firestore BTT activities (titles, exact dates / multi-day ranges, locations) against latest BTT PDF dataset
   useEffect(() => {
     if (
       !isCloudConnected ||
@@ -1466,6 +1466,10 @@ export default function App() {
       bttAutoSyncing ||
       projects.length === 0
     ) {
+      return;
+    }
+
+    if (reconcileDuplicateImportedActivities(projects, attendances).changed) {
       return;
     }
 
