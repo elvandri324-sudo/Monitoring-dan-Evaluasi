@@ -17,12 +17,23 @@ import {
   Sparkles, 
   Edit2,
   Trash2,
-  Upload
+  Upload,
+  FileDown,
+  Table2,
+  LayoutList,
+  ChevronDown,
+  ChevronRight,
+  Eye
 } from 'lucide-react';
 import { Project, Activity, Beneficiary, ActivityAttendance } from '../types';
-import { getAllActivitiesFromProjects, calculateDisaggregations } from '../services/meEngine';
+import { getAllActivitiesFromProjects, calculateDisaggregations, EnrichedActivityItem } from '../services/meEngine';
 import { useLanguage } from '../context/LanguageContext';
 import { formatGender, formatIplcStatus, formatAgeGroup } from '../utils/bilingual';
+import {
+  exportSingleActivityToPDF,
+  exportActivitiesByOutputToPDF,
+  OutputActivityGroupForPdf
+} from '../utils/exportActivityPdf';
 
 interface ActivityManagerProps {
   projects: Project[];
@@ -58,7 +69,11 @@ export default function ActivityManager({
   const { language } = useLanguage();
   const isId = language === 'id';
 
+  const [viewMode, setViewMode] = useState<'table' | 'detail'>('table');
   const [selectedActivityId, setSelectedActivityId] = useState<string>('');
+  const [tableSearchQuery, setTableSearchQuery] = useState('');
+  const [selectedOutputFilter, setSelectedOutputFilter] = useState<string>('all');
+  const [collapsedOutputIds, setCollapsedOutputIds] = useState<Record<string, boolean>>({});
   const [searchBeneficiaryQuery, setSearchBeneficiaryQuery] = useState('');
   const [selectedBeneficiaryIdToAdd, setSelectedBeneficiaryIdToAdd] = useState('');
   const [participantRoleInput, setParticipantRoleInput] = useState<any>('Peserta');
@@ -122,6 +137,152 @@ export default function ActivityManager({
     }
     return map;
   }, [beneficiaries]);
+
+  const attendanceListByActivityMap = useMemo(() => {
+    const map = new Map<string, ActivityAttendance[]>();
+    for (const att of attendances) {
+      const arr = map.get(att.activityId);
+      if (arr) arr.push(att);
+      else map.set(att.activityId, [att]);
+    }
+    return map;
+  }, [attendances]);
+
+  const availableOutputs = useMemo(() => {
+    const seen = new Map<string, { outputId: string; outputCode: string; outputTitle: string }>();
+    for (const item of allActivitiesList) {
+      if (!seen.has(item.outputId)) {
+        seen.set(item.outputId, {
+          outputId: item.outputId,
+          outputCode: item.outputCode,
+          outputTitle: item.outputTitle,
+        });
+      }
+    }
+    return Array.from(seen.values());
+  }, [allActivitiesList]);
+
+  const filteredTableActivities = useMemo(() => {
+    const q = tableSearchQuery.trim().toLowerCase();
+    return allActivitiesList.filter((item) => {
+      if (selectedOutputFilter !== 'all' && item.outputId !== selectedOutputFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.activity.title.toLowerCase().includes(q) ||
+        item.activity.code.toLowerCase().includes(q) ||
+        item.activity.location.toLowerCase().includes(q) ||
+        item.activity.regency.toLowerCase().includes(q) ||
+        item.outputCode.toLowerCase().includes(q) ||
+        item.outputTitle.toLowerCase().includes(q)
+      );
+    });
+  }, [allActivitiesList, selectedOutputFilter, tableSearchQuery]);
+
+  const groupedByOutput = useMemo<OutputActivityGroupForPdf[]>(() => {
+    const map = new Map<string, {
+      outputId: string;
+      outputCode: string;
+      outputTitle: string;
+      outcomeCode: string;
+      outcomeTitle: string;
+      projectName: string;
+      uniqueBenIds: Set<string>;
+      totalParticipants: number;
+      items: {
+        item: EnrichedActivityItem;
+        participantCount: number;
+        femaleCount: number;
+        maleCount: number;
+      }[];
+    }>();
+
+    for (const item of filteredTableActivities) {
+      let group = map.get(item.outputId);
+      if (!group) {
+        group = {
+          outputId: item.outputId,
+          outputCode: item.outputCode,
+          outputTitle: item.outputTitle,
+          outcomeCode: item.outcomeCode,
+          outcomeTitle: item.outcomeTitle,
+          projectName: item.projectName,
+          uniqueBenIds: new Set<string>(),
+          totalParticipants: 0,
+          items: [],
+        };
+        map.set(item.outputId, group);
+      }
+
+      const actAttendances = attendanceListByActivityMap.get(item.activity.id) || [];
+      let femaleCount = 0;
+      let maleCount = 0;
+      for (const att of actAttendances) {
+        group.uniqueBenIds.add(att.beneficiaryId);
+        const ben = beneficiaryByIdMap.get(att.beneficiaryId);
+        if (ben?.gender === 'Perempuan') femaleCount++;
+        else if (ben?.gender === 'Laki-laki') maleCount++;
+      }
+
+      group.totalParticipants += actAttendances.length;
+      group.items.push({
+        item,
+        participantCount: actAttendances.length,
+        femaleCount,
+        maleCount,
+      });
+    }
+
+    return Array.from(map.values()).map((g) => ({
+      outputId: g.outputId,
+      outputCode: g.outputCode,
+      outputTitle: g.outputTitle,
+      outcomeCode: g.outcomeCode,
+      outcomeTitle: g.outcomeTitle,
+      projectName: g.projectName,
+      totalParticipants: g.totalParticipants,
+      uniqueParticipants: g.uniqueBenIds.size,
+      items: g.items,
+    }));
+  }, [filteredTableActivities, attendanceListByActivityMap, beneficiaryByIdMap]);
+
+  const tableTotals = useMemo(() => {
+    const uniqueSet = new Set<string>();
+    let totalGross = 0;
+    for (const item of filteredTableActivities) {
+      const actAtts = attendanceListByActivityMap.get(item.activity.id) || [];
+      totalGross += actAtts.length;
+      for (const att of actAtts) uniqueSet.add(att.beneficiaryId);
+    }
+    return {
+      outputCount: groupedByOutput.length,
+      activityCount: filteredTableActivities.length,
+      totalParticipants: totalGross,
+      uniqueParticipants: uniqueSet.size,
+    };
+  }, [filteredTableActivities, groupedByOutput.length, attendanceListByActivityMap]);
+
+  const toggleOutputCollapse = (outputId: string) => {
+    setCollapsedOutputIds((prev) => ({
+      ...prev,
+      [outputId]: !prev[outputId],
+    }));
+  };
+
+  const handleOpenActivityDetail = (activityId: string) => {
+    setSelectedActivityId(activityId);
+    setViewMode('detail');
+  };
+
+  const handleExportActivityPdf = (item: EnrichedActivityItem) => {
+    exportSingleActivityToPDF({
+      item,
+      beneficiaries,
+      attendances,
+      language,
+    });
+  };
 
   const filteredDropdownBeneficiaries = useMemo(() => {
     const q = searchBeneficiaryQuery.trim().toLowerCase();
@@ -217,6 +378,32 @@ export default function ActivityManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Segmented View Toggle */}
+          <div className="inline-flex items-center p-1 bg-orange-50 border border-orange-200 rounded-lg">
+            <button
+              onClick={() => setViewMode('table')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                viewMode === 'table'
+                  ? 'bg-white text-orange-700 shadow-2xs border border-orange-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>{isId ? 'Tabel Kegiatan per Output' : 'Activities by Output'}</span>
+            </button>
+            <button
+              onClick={() => setViewMode('detail')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                viewMode === 'detail'
+                  ? 'bg-white text-orange-700 shadow-2xs border border-orange-200'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span>{isId ? 'Detail & Presensi' : 'Detail & Attendance'}</span>
+            </button>
+          </div>
+
           {isAdmin && (
             <>
               {onOpenImportCenter && (
@@ -250,7 +437,259 @@ export default function ActivityManager({
         </div>
       </div>
 
-      {/* Main Grid: Activity List on Left, Active Activity Details & Roster on Right */}
+      {/* VIEW MODE 1: TABLE GROUPED BY OUTPUT & PARTICIPANT COUNT */}
+      {viewMode === 'table' && (
+        <div className="space-y-4">
+          {/* Toolbar: Search, Filters, Summary & Export All PDF */}
+          <div className="bg-white rounded-xl p-4 border border-orange-100 shadow-2xs space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={tableSearchQuery}
+                  onChange={(e) => setTableSearchQuery(e.target.value)}
+                  placeholder={isId ? 'Cari kode kegiatan, nama kegiatan, output, atau lokasi...' : 'Search activity code, title, output, or location...'}
+                  className="w-full text-xs pl-9 pr-3 py-2 bg-orange-50/40 border border-orange-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedProjectId}
+                  onChange={(e) => {
+                    setSelectedProjectId(e.target.value);
+                    setSelectedOutputFilter('all');
+                  }}
+                  className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">{isId ? 'Semua Proyek' : 'All Projects'}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={selectedOutputFilter}
+                  onChange={(e) => setSelectedOutputFilter(e.target.value)}
+                  className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 max-w-[260px] focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                >
+                  <option value="all">{isId ? 'Semua Output' : 'All Outputs'} ({availableOutputs.length})</option>
+                  {availableOutputs.map((op) => (
+                    <option key={op.outputId} value={op.outputId}>
+                      {op.outputCode} — {op.outputTitle}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  onClick={() => exportActivitiesByOutputToPDF(groupedByOutput, language)}
+                  disabled={groupedByOutput.length === 0}
+                  className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{isId ? 'Export Rekap (PDF)' : 'Export Summary (PDF)'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Clean Summary Strip */}
+            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-orange-100 text-xs text-slate-600">
+              <span>
+                {isId ? 'Total Output:' : 'Total Outputs:'}{' '}
+                <strong className="text-slate-900 tabular-nums">{tableTotals.outputCount}</strong>
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span>
+                {isId ? 'Total Kegiatan:' : 'Total Activities:'}{' '}
+                <strong className="text-slate-900 tabular-nums">{tableTotals.activityCount}</strong>
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span>
+                {isId ? 'Total Kehadiran Peserta:' : 'Total Participations:'}{' '}
+                <strong className="text-orange-700 tabular-nums">{tableTotals.totalParticipants.toLocaleString('id-ID')}</strong>
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span>
+                {isId ? 'Peserta Unik:' : 'Unique Participants:'}{' '}
+                <strong className="text-emerald-700 tabular-nums">{tableTotals.uniqueParticipants.toLocaleString('id-ID')}</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* Output-Grouped Tables */}
+          {groupedByOutput.length > 0 ? (
+            <div className="space-y-4">
+              {groupedByOutput.map((group) => {
+                const isCollapsed = !!collapsedOutputIds[group.outputId];
+                return (
+                  <div
+                    key={group.outputId}
+                    className="bg-white rounded-xl border border-orange-100 shadow-2xs overflow-hidden"
+                  >
+                    {/* Output Group Header */}
+                    <button
+                      type="button"
+                      onClick={() => toggleOutputCollapse(group.outputId)}
+                      className="w-full px-4 py-3 bg-orange-50/70 hover:bg-orange-50 border-b border-orange-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left transition"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-orange-600 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-orange-800">
+                            <span>{group.outcomeCode}</span>
+                            <span aria-hidden="true" className="text-orange-300">/</span>
+                            <span>{group.outputCode}</span>
+                            <span aria-hidden="true" className="text-orange-300">·</span>
+                            <span className="font-medium text-slate-500 truncate">{group.projectName}</span>
+                          </div>
+                          <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                            {group.outputTitle}
+                          </h3>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs shrink-0 pl-6 sm:pl-0 tabular-nums">
+                        <span className="text-slate-600 font-medium">
+                          <strong className="text-slate-900">{group.items.length}</strong> {isId ? 'Kegiatan' : 'Activities'}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="text-orange-800 font-semibold">
+                          <strong>{group.totalParticipants.toLocaleString('id-ID')}</strong> {isId ? 'Peserta' : 'Participants'}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="text-emerald-700 font-medium">
+                          <strong>{group.uniqueParticipants.toLocaleString('id-ID')}</strong> {isId ? 'Unik' : 'Unique'}
+                        </span>
+                      </div>
+                    </button>
+
+                    {/* Activities Table for this Output */}
+                    {!isCollapsed && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
+                              <th className="py-2.5 px-3 w-10 text-center">No</th>
+                              <th className="py-2.5 px-3 w-28">{isId ? 'Kode' : 'Code'}</th>
+                              <th className="py-2.5 px-3">{isId ? 'Nama Kegiatan' : 'Activity Name'}</th>
+                              <th className="py-2.5 px-3 whitespace-nowrap">{isId ? 'Tanggal' : 'Date'}</th>
+                              <th className="py-2.5 px-3">{isId ? 'Lokasi' : 'Location'}</th>
+                              <th className="py-2.5 px-3">{isId ? 'Status' : 'Status'}</th>
+                              <th className="py-2.5 px-3 text-center whitespace-nowrap">{isId ? 'Disagregasi Gender' : 'Gender Split'}</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Jumlah Peserta' : 'Participants'}</th>
+                              <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Aksi & PDF' : 'Action & PDF'}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-orange-100/70">
+                            {group.items.map(({ item, participantCount, femaleCount, maleCount }, idx) => {
+                              const act = item.activity;
+                              return (
+                                <tr key={act.id} className="hover:bg-orange-50/40 transition">
+                                  <td className="py-2.5 px-3 text-center text-slate-400 font-mono tabular-nums">
+                                    {idx + 1}
+                                  </td>
+                                  <td className="py-2.5 px-3 font-bold text-orange-800 whitespace-nowrap tabular-nums">
+                                    {act.code}
+                                  </td>
+                                  <td className="py-2.5 px-3 min-w-[220px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenActivityDetail(act.id)}
+                                      className="font-semibold text-slate-900 hover:text-orange-700 text-left transition"
+                                    >
+                                      {act.title}
+                                    </button>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap tabular-nums">
+                                    {act.startDate || '-'}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-slate-600 max-w-[200px]">
+                                    <div className="truncate" title={[act.location, act.regency].filter(Boolean).join(', ')}>
+                                      {act.location || '-'}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3 whitespace-nowrap">
+                                    <span
+                                      className={`text-[11px] font-semibold ${
+                                        act.status === 'Selesai'
+                                          ? 'text-emerald-700'
+                                          : act.status === 'Sedang Berjalan'
+                                          ? 'text-amber-700'
+                                          : 'text-slate-600'
+                                      }`}
+                                    >
+                                      {act.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center text-slate-600 whitespace-nowrap tabular-nums">
+                                    {femaleCount} P / {maleCount} L
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                                    {participantCount.toLocaleString('id-ID')}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenActivityDetail(act.id)}
+                                        className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                        title={isId ? 'Lihat detail & daftar hadir' : 'View details & attendance'}
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>{isId ? 'Detail' : 'View'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleExportActivityPdf(item)}
+                                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                        title={isId ? 'Export kegiatan ini ke PDF' : 'Export this activity to PDF'}
+                                      >
+                                        <FileDown className="w-3 h-3" />
+                                        <span>PDF</span>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="bg-white rounded-xl border border-orange-100 p-10 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-700">
+                {isId ? 'Tidak ada kegiatan yang sesuai filter.' : 'No activities match the current filter.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTableSearchQuery('');
+                  setSelectedOutputFilter('all');
+                  setSelectedProjectId('all');
+                }}
+                className="px-3.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-xs font-semibold transition"
+              >
+                {isId ? 'Reset Filter' : 'Reset Filters'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* VIEW MODE 2: Main Grid: Activity List on Left, Active Activity Details & Roster on Right */}
+      {viewMode === 'detail' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
         {/* Left Column: Activity Selector Sidebar (4 Cols) */}
@@ -338,12 +777,22 @@ export default function ActivityManager({
                     {activeActivity.status}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-slate-500 font-medium">
                     {activeProject?.title}
                   </span>
+                  {activeActivityItem && (
+                    <button
+                      onClick={() => handleExportActivityPdf(activeActivityItem)}
+                      className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold flex items-center gap-1 border border-rose-200 transition whitespace-nowrap shrink-0"
+                      title={isId ? 'Export detail & presensi kegiatan ke PDF' : 'Export activity details & attendance to PDF'}
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>{isId ? 'Export PDF' : 'Export PDF'}</span>
+                    </button>
+                  )}
                   {isAdmin && (
-                    <div className="flex items-center gap-1.5 ml-2">
+                    <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => {
                           if (onOpenEditActivityModal && activeProject) {
@@ -375,6 +824,12 @@ export default function ActivityManager({
                   )}
                 </div>
               </div>
+
+              {activeActivityItem && (
+                <div className="text-xs font-semibold text-orange-800">
+                  {activeActivityItem.outputCode} · {activeActivityItem.outputTitle}
+                </div>
+              )}
 
               <h2 className="text-lg font-bold text-slate-900">
                 {activeActivity.title}
@@ -659,6 +1114,7 @@ export default function ActivityManager({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -371,17 +371,36 @@ export function calculateLogframeProgress(project: Project) {
   };
 }
 
-export function getAllActivitiesFromProjects(projects: Project[]): { activity: Activity; projectName: string; outcomeCode: string; outputCode: string }[] {
-  const list: { activity: Activity; projectName: string; outcomeCode: string; outputCode: string }[] = [];
+export interface EnrichedActivityItem {
+  activity: Activity;
+  projectId: string;
+  projectCode: string;
+  projectName: string;
+  outcomeId: string;
+  outcomeCode: string;
+  outcomeTitle: string;
+  outputId: string;
+  outputCode: string;
+  outputTitle: string;
+}
+
+export function getAllActivitiesFromProjects(projects: Project[]): EnrichedActivityItem[] {
+  const list: EnrichedActivityItem[] = [];
   projects.forEach(p => {
     p.outcomes.forEach(oc => {
       oc.outputs.forEach(op => {
         op.activities.forEach(act => {
           list.push({
             activity: act,
+            projectId: p.id,
+            projectCode: p.code,
             projectName: p.title,
+            outcomeId: oc.id,
             outcomeCode: oc.code,
-            outputCode: op.code
+            outcomeTitle: oc.title,
+            outputId: op.id,
+            outputCode: op.code,
+            outputTitle: op.title
           });
         });
       });
