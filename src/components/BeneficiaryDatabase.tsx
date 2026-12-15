@@ -19,7 +19,8 @@ import {
   Building2,
   MapPin,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Calendar
 } from 'lucide-react';
 import { Beneficiary, ActivityAttendance, Project, TargetGroup, BeneficiaryLevel } from '../types';
 import ImportBeneficiariesModal from './ImportBeneficiariesModal';
@@ -63,6 +64,8 @@ export default function BeneficiaryDatabase({
   const [filterTargetGroup, setFilterTargetGroup] = useState<string>('all');
   const [filterLevel, setFilterLevel] = useState<string>('all');
   const [filterVillage, setFilterVillage] = useState<string>('all');
+  const [filterActivityMonth, setFilterActivityMonth] = useState<string>('all');
+  const [filterActivityDate, setFilterActivityDate] = useState<string>('');
   const [selectedBeneficiaryDetail, setSelectedBeneficiaryDetail] = useState<Beneficiary | null>(null);
 
   // Multi-selection state
@@ -100,6 +103,93 @@ export default function BeneficiaryDatabase({
     projects.forEach(p => (p.targetVillages || []).forEach(v => { if (v) vSet.add(v.trim()); }));
     return Array.from(vSet).sort();
   }, [beneficiaries, projects]);
+
+  // Activity date/month index for filtering beneficiaries by activity participation date
+  const activityDateInfoById = useMemo(() => {
+    const map = new Map<string, { startDate: string; endDate: string }>();
+    for (const proj of projects) {
+      for (const oc of proj.outcomes || []) {
+        for (const op of oc.outputs || []) {
+          for (const act of op.activities || []) {
+            map.set(act.id, {
+              startDate: act.startDate ? act.startDate.slice(0, 10) : '',
+              endDate: (act.endDate || act.startDate || '').slice(0, 10),
+            });
+          }
+        }
+      }
+    }
+    return map;
+  }, [projects]);
+
+  const availableActivityMonths = useMemo(() => {
+    const counts = new Map<string, number>();
+    let undatedCount = 0;
+
+    for (const info of activityDateInfoById.values()) {
+      if (!info.startDate) {
+        undatedCount++;
+        continue;
+      }
+      const ym = info.startDate.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        counts.set(ym, (counts.get(ym) || 0) + 1);
+      }
+    }
+
+    const monthsId = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+    ];
+    const monthsEn = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+
+    const months = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ym, count]) => {
+        const [yr, mo] = ym.split('-');
+        const mName = (isId ? monthsId : monthsEn)[Number(mo) - 1] || mo;
+        return { value: ym, label: `${mName} ${yr}`, count };
+      });
+
+    return { months, undatedCount };
+  }, [activityDateInfoById, isId]);
+
+  const matchingActivityBenIds = useMemo(() => {
+    if (filterActivityMonth === 'all' && !filterActivityDate) return null;
+    const matchedActIds = new Set<string>();
+
+    for (const [actId, info] of activityDateInfoById.entries()) {
+      const start = info.startDate;
+      const end = info.endDate || start;
+
+      if (filterActivityMonth === 'undated') {
+        if (start) continue;
+      } else if (filterActivityMonth !== 'all') {
+        if (!start) continue;
+        const startYm = start.slice(0, 7);
+        const endYm = end.slice(0, 7);
+        if (filterActivityMonth < startYm || filterActivityMonth > endYm) continue;
+      }
+
+      if (filterActivityDate) {
+        if (!start) continue;
+        if (filterActivityDate < start || filterActivityDate > end) continue;
+      }
+
+      matchedActIds.add(actId);
+    }
+
+    const benIds = new Set<string>();
+    for (const att of attendances) {
+      if (matchedActIds.has(att.activityId)) {
+        benIds.add(att.beneficiaryId);
+      }
+    }
+    return benIds;
+  }, [activityDateInfoById, attendances, filterActivityMonth, filterActivityDate]);
 
   // Filter logic
   const filteredList = useMemo(() => {
@@ -154,14 +244,17 @@ export default function BeneficiaryDatabase({
       // Village
       if (filterVillage !== 'all' && b.village.trim().toLowerCase() !== filterVillage.toLowerCase()) return false;
 
+      // Activity Month / Date
+      if (matchingActivityBenIds && !matchingActivityBenIds.has(b.id)) return false;
+
       return true;
     });
-  }, [beneficiaries, searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage]);
+  }, [beneficiaries, searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage, matchingActivityBenIds]);
 
   // Reset to page 1 when filters or search change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage]);
+  }, [searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage, filterActivityMonth, filterActivityDate]);
 
   const totalPages = Math.max(1, Math.ceil(filteredList.length / ITEMS_PER_PAGE));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -577,6 +670,96 @@ export default function BeneficiaryDatabase({
                 <option key={v} value={v}>{v}</option>
               ))}
             </select>
+
+            <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-xl px-3 py-1.5">
+              <Calendar className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+              <select
+                value={filterActivityMonth}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFilterActivityMonth(val);
+                  if (filterActivityDate && val !== 'all' && (val === 'undated' || !filterActivityDate.startsWith(val))) {
+                    setFilterActivityDate('');
+                  }
+                }}
+                aria-label={isId ? 'Filter Bulan Kegiatan' : 'Filter Activity Month'}
+                className="text-xs bg-transparent font-medium text-slate-700 outline-hidden"
+              >
+                <option value="all">{isId ? 'Semua Bulan Kegiatan' : 'All Activity Months'}</option>
+                {availableActivityMonths.months.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label} ({m.count} {isId ? 'keg.' : 'act.'})
+                  </option>
+                ))}
+                {availableActivityMonths.undatedCount > 0 && (
+                  <option value="undated">
+                    {isId
+                      ? `Tgl Belum Tertera (${availableActivityMonths.undatedCount} keg.)`
+                      : `Undated Activities (${availableActivityMonths.undatedCount})`}
+                  </option>
+                )}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-xl px-3 py-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                {isId ? 'Tgl Kegiatan:' : 'Activity Date:'}
+              </span>
+              <input
+                type="date"
+                value={filterActivityDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFilterActivityDate(val);
+                  if (val && filterActivityMonth !== 'all' && (filterActivityMonth === 'undated' || !val.startsWith(filterActivityMonth))) {
+                    setFilterActivityMonth('all');
+                  }
+                }}
+                aria-label={isId ? 'Filter Tanggal Kegiatan' : 'Filter Activity Date'}
+                className="text-xs bg-transparent font-medium text-slate-700 outline-hidden tabular-nums"
+              />
+              {filterActivityDate && (
+                <button
+                  type="button"
+                  onClick={() => setFilterActivityDate('')}
+                  className="text-slate-400 hover:text-slate-700"
+                  title={isId ? 'Hapus filter tanggal' : 'Clear date filter'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {(searchQuery ||
+              filterGender !== 'all' ||
+              filterAgeGroup !== 'all' ||
+              filterDisability !== 'all' ||
+              filterIplc !== 'all' ||
+              filterTargetGroup !== 'all' ||
+              filterLevel !== 'all' ||
+              filterVillage !== 'all' ||
+              filterActivityMonth !== 'all' ||
+              filterActivityDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setFilterGender('all');
+                  setFilterAgeGroup('all');
+                  setFilterDisability('all');
+                  setFilterIplc('all');
+                  setFilterTargetGroup('all');
+                  setFilterLevel('all');
+                  setFilterVillage('all');
+                  setFilterActivityMonth('all');
+                  setFilterActivityDate('');
+                }}
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{isId ? 'Reset Filter' : 'Reset'}</span>
+              </button>
+            )}
           </div>
         </div>
 

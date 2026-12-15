@@ -75,6 +75,8 @@ export default function ActivityManager({
   const [tableSearchQuery, setTableSearchQuery] = useState('');
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
   const [selectedOutputFilter, setSelectedOutputFilter] = useState<string>('all');
+  const [selectedMonthFilter, setSelectedMonthFilter] = useState<string>('all');
+  const [selectedDateFilter, setSelectedDateFilter] = useState<string>('');
   const [collapsedOutputIds, setCollapsedOutputIds] = useState<Record<string, boolean>>({});
   const [searchBeneficiaryQuery, setSearchBeneficiaryQuery] = useState('');
   const [selectedBeneficiaryIdToAdd, setSelectedBeneficiaryIdToAdd] = useState('');
@@ -93,27 +95,112 @@ export default function ActivityManager({
     return list;
   }, [projects, selectedProjectId]);
 
+  const formatMonthLabel = (ym: string): string => {
+    const [yrStr, moStr] = ym.split('-');
+    const monthIdx = Number(moStr) - 1;
+    const monthsId = [
+      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+    ];
+    const monthsEn = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    const monthName = (isId ? monthsId : monthsEn)[monthIdx] || moStr;
+    return `${monthName} ${yrStr}`;
+  };
+
+  const availableActivityMonths = useMemo(() => {
+    const counts = new Map<string, number>();
+    let undatedCount = 0;
+
+    for (const item of allActivitiesList) {
+      const start = item.activity.startDate?.trim();
+      if (!start) {
+        undatedCount++;
+        continue;
+      }
+      const ym = start.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        counts.set(ym, (counts.get(ym) || 0) + 1);
+      }
+    }
+
+    const months = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ym, count]) => ({
+        value: ym,
+        label: formatMonthLabel(ym),
+        count,
+      }));
+
+    return { months, undatedCount };
+  }, [allActivitiesList, isId]);
+
+  const matchesDateAndMonth = (activity: Activity): boolean => {
+    const start = activity.startDate ? activity.startDate.slice(0, 10) : '';
+    const end = (activity.endDate || activity.startDate || '').slice(0, 10);
+
+    if (selectedMonthFilter === 'undated') {
+      if (start) return false;
+    } else if (selectedMonthFilter !== 'all') {
+      if (!start) return false;
+      const startYm = start.slice(0, 7);
+      const endYm = (end || start).slice(0, 7);
+      if (selectedMonthFilter < startYm || selectedMonthFilter > endYm) {
+        return false;
+      }
+    }
+
+    if (selectedDateFilter) {
+      if (!start) return false;
+      if (selectedDateFilter < start || selectedDateFilter > (end || start)) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const handleMonthFilterChange = (val: string) => {
+    setSelectedMonthFilter(val);
+    if (selectedDateFilter && val !== 'all') {
+      if (val === 'undated' || !selectedDateFilter.startsWith(val)) {
+        setSelectedDateFilter('');
+      }
+    }
+  };
+
+  const handleDateFilterChange = (val: string) => {
+    setSelectedDateFilter(val);
+    if (val && selectedMonthFilter !== 'all' && (selectedMonthFilter === 'undated' || !val.startsWith(selectedMonthFilter))) {
+      setSelectedMonthFilter('all');
+    }
+  };
+
   const filteredSidebarActivities = useMemo(() => {
     const q = sidebarSearchQuery.trim().toLowerCase();
-    if (!q) return allActivitiesList;
-    return allActivitiesList.filter(
-      (item) =>
+    return allActivitiesList.filter((item) => {
+      if (!matchesDateAndMonth(item.activity)) return false;
+      if (!q) return true;
+      return (
         item.activity.title.toLowerCase().includes(q) ||
         item.activity.code.toLowerCase().includes(q) ||
         item.activity.location.toLowerCase().includes(q) ||
         item.activity.regency.toLowerCase().includes(q) ||
         item.outputCode.toLowerCase().includes(q) ||
         item.outputTitle.toLowerCase().includes(q)
-    );
-  }, [allActivitiesList, sidebarSearchQuery]);
+      );
+    });
+  }, [allActivitiesList, sidebarSearchQuery, selectedMonthFilter, selectedDateFilter]);
 
   // Set default selected activity if not set
   const activeActivityItem = useMemo(() => {
     if (selectedActivityId) {
-      return allActivitiesList.find(a => a.activity.id === selectedActivityId) || allActivitiesList[0];
+      return allActivitiesList.find(a => a.activity.id === selectedActivityId) || filteredSidebarActivities[0] || allActivitiesList[0];
     }
-    return allActivitiesList[0];
-  }, [allActivitiesList, selectedActivityId]);
+    return filteredSidebarActivities[0] || allActivitiesList[0];
+  }, [allActivitiesList, filteredSidebarActivities, selectedActivityId]);
 
   const activeActivity = activeActivityItem?.activity;
 
@@ -184,6 +271,9 @@ export default function ActivityManager({
       if (selectedOutputFilter !== 'all' && item.outputId !== selectedOutputFilter) {
         return false;
       }
+      if (!matchesDateAndMonth(item.activity)) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.activity.title.toLowerCase().includes(q) ||
@@ -194,7 +284,7 @@ export default function ActivityManager({
         item.outputTitle.toLowerCase().includes(q)
       );
     });
-  }, [allActivitiesList, selectedOutputFilter, tableSearchQuery]);
+  }, [allActivitiesList, selectedOutputFilter, selectedMonthFilter, selectedDateFilter, tableSearchQuery]);
 
   const groupedByOutput = useMemo<OutputActivityGroupForPdf[]>(() => {
     const map = new Map<string, {
@@ -493,35 +583,6 @@ export default function ActivityManager({
               </form>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedProjectId}
-                  onChange={(e) => {
-                    setSelectedProjectId(e.target.value);
-                    setSelectedOutputFilter('all');
-                  }}
-                  className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
-                >
-                  <option value="all">{isId ? 'Semua Proyek' : 'All Projects'}</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={selectedOutputFilter}
-                  onChange={(e) => setSelectedOutputFilter(e.target.value)}
-                  className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 max-w-[260px] focus:outline-hidden focus:ring-2 focus:ring-orange-500"
-                >
-                  <option value="all">{isId ? 'Semua Output' : 'All Outputs'} ({availableOutputs.length})</option>
-                  {availableOutputs.map((op) => (
-                    <option key={op.outputId} value={op.outputId}>
-                      {op.outputCode} — {op.outputTitle}
-                    </option>
-                  ))}
-                </select>
-
                 <button
                   onClick={() => exportActivitiesByOutputToPDF(groupedByOutput, language)}
                   disabled={groupedByOutput.length === 0}
@@ -531,6 +592,108 @@ export default function ActivityManager({
                   <span>{isId ? 'Export Rekap (PDF)' : 'Export Summary (PDF)'}</span>
                 </button>
               </div>
+            </div>
+
+            {/* Secondary Filter Row: Project, Output, Month, Exact Date */}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedProjectId}
+                onChange={(e) => {
+                  setSelectedProjectId(e.target.value);
+                  setSelectedOutputFilter('all');
+                }}
+                aria-label={isId ? 'Filter Proyek' : 'Filter Project'}
+                className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="all">{isId ? 'Semua Proyek' : 'All Projects'}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={selectedOutputFilter}
+                onChange={(e) => setSelectedOutputFilter(e.target.value)}
+                aria-label={isId ? 'Filter Output' : 'Filter Output'}
+                className="text-xs bg-orange-50/40 border border-orange-200 rounded-lg px-3 py-2 font-medium text-slate-700 max-w-[260px] focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+              >
+                <option value="all">{isId ? 'Semua Output' : 'All Outputs'} ({availableOutputs.length})</option>
+                {availableOutputs.map((op) => (
+                  <option key={op.outputId} value={op.outputId}>
+                    {op.outputCode} — {op.outputTitle}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                <Calendar className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                <select
+                  value={selectedMonthFilter}
+                  onChange={(e) => handleMonthFilterChange(e.target.value)}
+                  aria-label={isId ? 'Filter Bulan Kegiatan' : 'Filter Activity Month'}
+                  className="text-xs bg-transparent font-medium text-slate-700 focus:outline-hidden"
+                >
+                  <option value="all">{isId ? 'Semua Bulan Kegiatan' : 'All Activity Months'}</option>
+                  {availableActivityMonths.months.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label} ({m.count})
+                    </option>
+                  ))}
+                  {availableActivityMonths.undatedCount > 0 && (
+                    <option value="undated">
+                      {isId
+                        ? `Tanggal Belum Tertera (${availableActivityMonths.undatedCount})`
+                        : `Date Not Specified (${availableActivityMonths.undatedCount})`}
+                    </option>
+                  )}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                  {isId ? 'Tanggal:' : 'Date:'}
+                </span>
+                <input
+                  type="date"
+                  value={selectedDateFilter}
+                  onChange={(e) => handleDateFilterChange(e.target.value)}
+                  aria-label={isId ? 'Filter Tanggal Kegiatan' : 'Filter Activity Date'}
+                  className="text-xs bg-transparent font-medium text-slate-700 focus:outline-hidden tabular-nums"
+                />
+                {selectedDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateFilter('')}
+                    className="text-slate-400 hover:text-slate-700 p-0.5"
+                    title={isId ? 'Hapus filter tanggal' : 'Clear date filter'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {(tableSearchQuery ||
+                selectedOutputFilter !== 'all' ||
+                selectedMonthFilter !== 'all' ||
+                selectedDateFilter ||
+                selectedProjectId !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTableSearchQuery('');
+                    setSelectedOutputFilter('all');
+                    setSelectedMonthFilter('all');
+                    setSelectedDateFilter('');
+                    setSelectedProjectId('all');
+                  }}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>{isId ? 'Reset Filter' : 'Reset'}</span>
+                </button>
+              )}
             </div>
 
             {/* Clean Summary Strip */}
@@ -724,6 +887,8 @@ export default function ActivityManager({
                 onClick={() => {
                   setTableSearchQuery('');
                   setSelectedOutputFilter('all');
+                  setSelectedMonthFilter('all');
+                  setSelectedDateFilter('');
                   setSelectedProjectId('all');
                 }}
                 className="px-3.5 py-1.5 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-xs font-semibold transition"
@@ -802,6 +967,56 @@ export default function ActivityManager({
                 <span>{isId ? 'Cari' : 'Search'}</span>
               </button>
             </form>
+
+            {/* Sidebar Date & Month Filter */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                <Calendar className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                <select
+                  value={selectedMonthFilter}
+                  onChange={(e) => handleMonthFilterChange(e.target.value)}
+                  aria-label={isId ? 'Filter Bulan Kegiatan' : 'Filter Activity Month'}
+                  className="w-full text-[11px] bg-transparent font-medium text-slate-700 focus:outline-hidden"
+                >
+                  <option value="all">{isId ? 'Semua Bulan' : 'All Months'}</option>
+                  {availableActivityMonths.months.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label} ({m.count})
+                    </option>
+                  ))}
+                  {availableActivityMonths.undatedCount > 0 && (
+                    <option value="undated">
+                      {isId
+                        ? `Belum Tertera (${availableActivityMonths.undatedCount})`
+                        : `No Date (${availableActivityMonths.undatedCount})`}
+                    </option>
+                  )}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-orange-50/40 border border-orange-200 rounded-lg px-2.5 py-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                  {isId ? 'Tgl:' : 'Date:'}
+                </span>
+                <input
+                  type="date"
+                  value={selectedDateFilter}
+                  onChange={(e) => handleDateFilterChange(e.target.value)}
+                  aria-label={isId ? 'Filter Tanggal Kegiatan' : 'Filter Activity Date'}
+                  className="w-full text-[11px] bg-transparent font-medium text-slate-700 focus:outline-hidden tabular-nums"
+                />
+                {selectedDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateFilter('')}
+                    className="text-slate-400 hover:text-slate-700 shrink-0"
+                    title={isId ? 'Hapus tanggal' : 'Clear date'}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
 
             {/* Activities Table */}
             <div className="max-h-[580px] overflow-auto rounded-lg border border-orange-100">
