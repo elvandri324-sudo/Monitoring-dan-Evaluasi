@@ -409,6 +409,7 @@ export function analyzeActivityBeneficiaryImport(
   const existingActsById = new Map<string, Activity>();
   const existingActsByTitleDate = new Map<string, Activity>();
   const existingActsByTitleOnly = new Map<string, Activity>();
+  const existingActsByTitleCount = new Map<string, number>();
   if (targetProject) {
     for (const oc of targetProject.outcomes || []) {
       for (const op of oc.outputs || []) {
@@ -418,6 +419,7 @@ export function analyzeActivityBeneficiaryImport(
           const kTitleOnly = normalizeText(act.title);
           if (!existingActsByTitleDate.has(kTitleDate)) existingActsByTitleDate.set(kTitleDate, act);
           if (!existingActsByTitleOnly.has(kTitleOnly)) existingActsByTitleOnly.set(kTitleOnly, act);
+          existingActsByTitleCount.set(kTitleOnly, (existingActsByTitleCount.get(kTitleOnly) || 0) + 1);
         }
       }
     }
@@ -706,19 +708,41 @@ export function analyzeActivityBeneficiaryImport(
     // 1. Resolve Activity uniquely by Group/Title + Date (preserving multi-day date ranges & existing IDs)
     let actEntry = fileActMap.get(baseActivityKey);
     if (!actEntry) {
+      const normActTitle = normalizeText(activityTitle);
       const legacyIdCandidate = legacyDateKey
-        ? `imp-act-${fnv1aHash(`${options.targetProjectId}::${normalizeText(activityTitle)}::${legacyDateKey}`)}`
+        ? `imp-act-${fnv1aHash(`${options.targetProjectId}::${normActTitle}::${legacyDateKey}`)}`
         : '';
-      const matchedByLegacyId = legacyIdCandidate ? existingActsById.get(legacyIdCandidate) : undefined;
-      const matchedTitleDate = existingActsByTitleDate.get(
-        `${normalizeText(activityTitle)}::${resolvedDate}`
-      );
+      const legacyFallback20250701Id = `imp-act-${fnv1aHash(`${options.targetProjectId}::${normActTitle}::2025-07-01`)}`;
+      const legacyNodateId = `imp-act-${fnv1aHash(`${options.targetProjectId}::${normActTitle}::nodate`)}`;
+      const resolvedIdCandidate = `imp-act-${fnv1aHash(`${options.targetProjectId}::${normActTitle}::${resolvedDate || 'nodate'}`)}`;
+      const groupIdCandidate = rawActivityGroup
+        ? `imp-act-${fnv1aHash(`${options.targetProjectId}::btt::${rawActivityGroup}`)}`
+        : '';
+
+      const matchedById =
+        (legacyIdCandidate ? existingActsById.get(legacyIdCandidate) : undefined) ||
+        existingActsById.get(legacyFallback20250701Id) ||
+        existingActsById.get(legacyNodateId) ||
+        existingActsById.get(resolvedIdCandidate) ||
+        (groupIdCandidate ? existingActsById.get(groupIdCandidate) : undefined);
+
+      const matchedTitleDate = existingActsByTitleDate.get(`${normActTitle}::${resolvedDate}`);
+      const matchedUniqueTitle =
+        (existingActsByTitleCount.get(normActTitle) || 0) === 1
+          ? existingActsByTitleOnly.get(normActTitle)
+          : undefined;
+      const matchedFallbackTitleDate =
+        legacyDateKey === 'nodate'
+          ? existingActsByTitleDate.get(`${normActTitle}::2025-07-01`) ||
+            existingActsByTitleDate.get(`${normActTitle}::`)
+          : undefined;
+
       const matchedActivity =
-        matchedByLegacyId ||
+        matchedById ||
         matchedTitleDate ||
-        (parsedDate.hasMissingOrMaskedDate
-          ? existingActsByTitleOnly.get(normalizeText(activityTitle))
-          : undefined);
+        matchedFallbackTitleDate ||
+        matchedUniqueTitle ||
+        (parsedDate.hasMissingOrMaskedDate ? existingActsByTitleOnly.get(normActTitle) : undefined);
 
       const deterministicActId = matchedActivity
         ? matchedActivity.id
@@ -1518,15 +1542,18 @@ export function reconcileBttActivityDates(
 } {
   interface CanonicalBttGroup {
     ag: string;
+    expectedCode: string;
     title: string;
     normTitle: string;
     startDate: string;
     endDate: string;
+    allDates: string[];
     location: string;
     legacyKey: string;
   }
 
   const groupMap = new Map<string, CanonicalBttGroup>();
+  const groupsByNormTitle = new Map<string, CanonicalBttGroup[]>();
   const titleCounts = new Map<string, number>();
 
   for (const r of bttRows) {
@@ -1539,17 +1566,23 @@ export function reconcileBttActivityDates(
     if (!grp) {
       grp = {
         ag: r.ag || '',
+        expectedCode: `ACT-IMP.${groupMap.size + 1}`,
         title: rawTitle,
         normTitle,
         startDate: rawDt,
         endDate: rawDt,
+        allDates: rawDt ? [rawDt] : [],
         location: (r.loc || '').trim(),
         legacyKey: r.lg || rawDt || 'nodate',
       };
       groupMap.set(groupKey, grp);
       titleCounts.set(normTitle, (titleCounts.get(normTitle) || 0) + 1);
+      const list = groupsByNormTitle.get(normTitle) || [];
+      list.push(grp);
+      groupsByNormTitle.set(normTitle, list);
     } else {
       if (rawDt) {
+        if (!grp.allDates.includes(rawDt)) grp.allDates.push(rawDt);
         if (!grp.startDate || rawDt < grp.startDate) grp.startDate = rawDt;
         if (!grp.endDate || rawDt > grp.endDate) grp.endDate = rawDt;
       }
@@ -1571,22 +1604,68 @@ export function reconcileBttActivityDates(
   const updatedProjects = projects.map((proj) => {
     const expectedById = new Map<string, CanonicalBttGroup>();
     for (const g of canonicalGroups) {
-      const legacyId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.legacyKey}`)}`;
-      expectedById.set(legacyId, g);
+      const candidateIds: string[] = [
+        `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.legacyKey}`)}`,
+        `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.startDate || 'nodate'}`)}`,
+      ];
 
-      const newId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.startDate || 'nodate'}`)}`;
-      if (!expectedById.has(newId)) expectedById.set(newId, g);
+      if (g.legacyKey === 'nodate' || !g.legacyKey) {
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::2025-07-01`)}`);
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::nodate`)}`);
+      }
 
       if (g.ag) {
-        const agId = `imp-act-${fnv1aHash(`${proj.id}::btt::${g.ag}`)}`;
-        if (!expectedById.has(agId)) expectedById.set(agId, g);
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::btt::${g.ag}`)}`);
+      }
+
+      for (const dt of g.allDates) {
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${dt}`)}`);
       }
 
       if ((titleCounts.get(g.normTitle) || 0) === 1) {
-        const nodateId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::nodate`)}`;
-        if (!expectedById.has(nodateId)) expectedById.set(nodateId, g);
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::nodate`)}`);
+        candidateIds.push(`imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::2025-07-01`)}`);
+      }
+
+      for (const cid of candidateIds) {
+        if (!expectedById.has(cid)) {
+          expectedById.set(cid, g);
+        }
       }
     }
+
+    const resolveFallbackExpected = (act: Activity): CanonicalBttGroup | undefined => {
+      const isImportedBtt =
+        act.id.startsWith('imp-act-') || /^ACT-IMP\.\d+$/i.test((act.code || '').trim());
+      if (!isImportedBtt) return undefined;
+
+      const normActTitle = normalizeText(act.title);
+      const candidates = groupsByNormTitle.get(normActTitle);
+      if (!candidates || candidates.length === 0) return undefined;
+      if (candidates.length === 1) return candidates[0];
+
+      const codeUpper = (act.code || '').trim().toUpperCase();
+      const byCode = candidates.find((c) => c.expectedCode === codeUpper);
+      if (byCode) return byCode;
+
+      if (act.startDate) {
+        const byDate = candidates.find((c) => c.allDates.includes(act.startDate));
+        if (byDate) return byDate;
+      }
+
+      const normLoc = normalizeText(act.location);
+      if (normLoc) {
+        const byLoc = candidates.find((c) => normalizeText(c.location) === normLoc);
+        if (byLoc) return byLoc;
+      }
+
+      if (!act.startDate || act.startDate === '2025-07-01') {
+        const nodateCandidates = candidates.filter((c) => c.legacyKey === 'nodate');
+        if (nodateCandidates.length === 1) return nodateCandidates[0];
+      }
+
+      return undefined;
+    };
 
     let projectChanged = false;
     const nextOutcomes = (proj.outcomes || []).map((oc) => ({
@@ -1594,7 +1673,7 @@ export function reconcileBttActivityDates(
       outputs: (oc.outputs || []).map((op) => ({
         ...op,
         activities: (op.activities || []).map((act) => {
-          const expected = expectedById.get(act.id);
+          const expected = expectedById.get(act.id) || resolveFallbackExpected(act);
           if (!expected) return act;
 
           let nextAct = act;

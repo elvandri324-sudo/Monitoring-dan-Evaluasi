@@ -145,6 +145,7 @@ export default function App() {
   const bttAutoImportAttemptedRef = useRef<string | null>(null);
   const bttMergeCheckedRef = useRef<string | null>(null);
   const bttDateReconciledRef = useRef<string | null>(null);
+  const bttReconcileInFlightRef = useRef<boolean>(false);
   const loginToastTimerRef = useRef<number | null>(null);
 
   // Purge any legacy browser localStorage data keys so all browsers read exclusively from Firebase
@@ -227,6 +228,7 @@ export default function App() {
         bttAutoImportAttemptedRef.current = null;
         bttMergeCheckedRef.current = null;
         bttDateReconciledRef.current = null;
+        bttReconcileInFlightRef.current = false;
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
@@ -1473,11 +1475,11 @@ export default function App() {
       return;
     }
 
-    const datasetReconcileKey = `${firebaseUser.uid}:btt-074be73b-v1`;
-    if (bttDateReconciledRef.current === datasetReconcileKey) {
+    const datasetReconcileKey = `${firebaseUser.uid}:btt-074be73b-v2`;
+    if (bttDateReconciledRef.current === datasetReconcileKey || bttReconcileInFlightRef.current) {
       return;
     }
-    bttDateReconciledRef.current = datasetReconcileKey;
+    bttReconcileInFlightRef.current = true;
 
     let cancelled = false;
     (async () => {
@@ -1486,19 +1488,44 @@ export default function App() {
         if (cancelled) return;
         const compactRows = (mod.default || mod) as BttCompactRow[];
         const reconciled = reconcileBttActivityDates(projects, compactRows);
-        if (!reconciled.changed || cancelled) return;
+        if (cancelled) return;
+        if (!reconciled.changed) {
+          bttDateReconciledRef.current = datasetReconcileKey;
+          return;
+        }
 
         setProjects(reconciled.updatedProjects);
         if (reconciled.changedProjects.length > 0) {
-          batchUpsertRecordsToCloud('projects', reconciled.changedProjects);
+          pendingWritesRef.current += 1;
+          setFirebaseSyncing(true);
+          try {
+            await batchUpsertToFirestore('projects', reconciled.changedProjects);
+          } finally {
+            pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+            if (pendingWritesRef.current === 0) {
+              setFirebaseSyncing(false);
+            }
+          }
         }
-      } catch {
-        // Non-blocking reconciliation
+        if (!cancelled) {
+          bttDateReconciledRef.current = datasetReconcileKey;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFirebaseError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal menyinkronkan tanggal kegiatan BTT ke Cloud.'
+          );
+        }
+      } finally {
+        bttReconcileInFlightRef.current = false;
       }
     })();
 
     return () => {
       cancelled = true;
+      bttReconcileInFlightRef.current = false;
     };
   }, [
     isCloudConnected,
@@ -1509,7 +1536,7 @@ export default function App() {
     canEdit,
     bttAutoSyncing,
     projects,
-    batchUpsertRecordsToCloud,
+    attendances,
   ]);
 
   // Projects strictly accessible to the logged in user
