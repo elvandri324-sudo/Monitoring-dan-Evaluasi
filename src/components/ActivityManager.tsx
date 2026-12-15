@@ -23,7 +23,8 @@ import {
   LayoutList,
   ChevronDown,
   ChevronRight,
-  Eye
+  Eye,
+  X
 } from 'lucide-react';
 import { Project, Activity, Beneficiary, ActivityAttendance } from '../types';
 import { getAllActivitiesFromProjects, calculateDisaggregations, EnrichedActivityItem } from '../services/meEngine';
@@ -72,6 +73,7 @@ export default function ActivityManager({
   const [viewMode, setViewMode] = useState<'table' | 'detail'>('table');
   const [selectedActivityId, setSelectedActivityId] = useState<string>('');
   const [tableSearchQuery, setTableSearchQuery] = useState('');
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
   const [selectedOutputFilter, setSelectedOutputFilter] = useState<string>('all');
   const [collapsedOutputIds, setCollapsedOutputIds] = useState<Record<string, boolean>>({});
   const [searchBeneficiaryQuery, setSearchBeneficiaryQuery] = useState('');
@@ -90,6 +92,20 @@ export default function ActivityManager({
     }
     return list;
   }, [projects, selectedProjectId]);
+
+  const filteredSidebarActivities = useMemo(() => {
+    const q = sidebarSearchQuery.trim().toLowerCase();
+    if (!q) return allActivitiesList;
+    return allActivitiesList.filter(
+      (item) =>
+        item.activity.title.toLowerCase().includes(q) ||
+        item.activity.code.toLowerCase().includes(q) ||
+        item.activity.location.toLowerCase().includes(q) ||
+        item.activity.regency.toLowerCase().includes(q) ||
+        item.outputCode.toLowerCase().includes(q) ||
+        item.outputTitle.toLowerCase().includes(q)
+    );
+  }, [allActivitiesList, sidebarSearchQuery]);
 
   // Set default selected activity if not set
   const activeActivityItem = useMemo(() => {
@@ -443,16 +459,38 @@ export default function ActivityManager({
           {/* Toolbar: Search, Filters, Summary & Export All PDF */}
           <div className="bg-white rounded-xl p-4 border border-orange-100 shadow-2xs space-y-3">
             <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={tableSearchQuery}
-                  onChange={(e) => setTableSearchQuery(e.target.value)}
-                  placeholder={isId ? 'Cari kode kegiatan, nama kegiatan, output, atau lokasi...' : 'Search activity code, title, output, or location...'}
-                  className="w-full text-xs pl-9 pr-3 py-2 bg-orange-50/40 border border-orange-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
-                />
-              </div>
+              <form
+                onSubmit={(e) => e.preventDefault()}
+                className="flex items-center gap-2 flex-1"
+              >
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={tableSearchQuery}
+                    onChange={(e) => setTableSearchQuery(e.target.value)}
+                    placeholder={isId ? 'Cari kode kegiatan, nama kegiatan, output, atau lokasi...' : 'Search activity code, title, output, or location...'}
+                    className="w-full text-xs pl-9 pr-8 py-2 bg-orange-50/40 border border-orange-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
+                  />
+                  {tableSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setTableSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      title={isId ? 'Hapus pencarian' : 'Clear search'}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>{isId ? 'Cari' : 'Search'}</span>
+                </button>
+              </form>
 
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -692,18 +730,18 @@ export default function ActivityManager({
       {viewMode === 'detail' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
-        {/* Left Column: Activity Selector Sidebar (4 Cols) */}
-        <div className="lg:col-span-4 space-y-3">
+        {/* Left Column: Searchable Activity Table Sidebar (5 Cols) */}
+        <div className="lg:col-span-5 space-y-3">
           <div className="bg-white rounded-xl p-4 border border-orange-100 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                {isId ? 'Daftar Kegiatan' : 'Activity List'} ({allActivitiesList.length})
+                {isId ? 'Daftar Kegiatan' : 'Activity List'} ({filteredSidebarActivities.length})
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {isAdmin && (
                   <button
                     onClick={onOpenNewActivityModal}
-                    className="p-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded text-[10px] font-bold flex items-center gap-0.5"
+                    className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
                     title={isId ? 'Tambah Kegiatan Baru' : 'Add New Activity'}
                   >
                     <Plus className="w-3 h-3" /> {isId ? 'Tambah' : 'Add'}
@@ -712,7 +750,7 @@ export default function ActivityManager({
                 <select
                   value={selectedProjectId}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
-                  className="text-[11px] bg-orange-50/40 border border-orange-200 rounded px-2 py-1 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
+                  className="text-[11px] bg-orange-50/40 border border-orange-200 rounded-lg px-2.5 py-1 font-medium focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                 >
                   <option value="all">{isId ? 'Semua Proyek' : 'All Projects'}</option>
                   {projects.map(p => (
@@ -722,50 +760,120 @@ export default function ActivityManager({
               </div>
             </div>
 
-            <div className="space-y-2 max-h-[580px] overflow-y-auto pr-1">
-              {allActivitiesList.map(({ activity }) => {
-                const isSelected = activeActivity?.id === activity.id;
-                const partCount = attendanceCountByActivityMap.get(activity.id) || 0;
-
-                return (
-                  <div
-                    key={activity.id}
-                    onClick={() => setSelectedActivityId(activity.id)}
-                    className={`p-3 rounded-lg border text-xs cursor-pointer transition ${
-                      isSelected
-                        ? 'bg-orange-50 border-orange-400 shadow-2xs ring-1 ring-orange-400/30'
-                        : 'bg-orange-50/20 border-orange-100 hover:bg-white hover:border-orange-300'
-                    }`}
+            {/* Search Input + Button Cari */}
+            <form
+              onSubmit={(e) => e.preventDefault()}
+              className="flex items-center gap-1.5"
+            >
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-orange-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={sidebarSearchQuery}
+                  onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                  placeholder={isId ? 'Cari kode, nama kegiatan, atau lokasi...' : 'Search code, activity name, or location...'}
+                  className="w-full text-xs pl-8 pr-7 py-2 bg-orange-50/40 border border-orange-200 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-orange-500 focus:bg-white font-medium"
+                />
+                {sidebarSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    title={isId ? 'Hapus pencarian' : 'Clear search'}
                   >
-                    <div className="flex items-center justify-between gap-1 mb-1">
-                      <span className="font-bold text-orange-800 bg-orange-100/80 px-1.5 py-0.5 rounded text-[10px]">
-                        {activity.code}
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-medium truncate max-w-[120px]">
-                        {activity.status}
-                      </span>
-                    </div>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 shadow-2xs transition whitespace-nowrap shrink-0"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>{isId ? 'Cari' : 'Search'}</span>
+              </button>
+            </form>
 
-                    <h4 className="font-semibold text-slate-900 line-clamp-2 mb-1.5">
-                      {activity.title}
-                    </h4>
+            {/* Activities Table */}
+            <div className="max-h-[580px] overflow-auto rounded-lg border border-orange-100">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10">
+                  <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold text-[11px]">
+                    <th className="py-2 px-2.5 whitespace-nowrap">{isId ? 'Kode' : 'Code'}</th>
+                    <th className="py-2 px-2.5">{isId ? 'Kegiatan & Lokasi' : 'Activity & Location'}</th>
+                    <th className="py-2 px-2 text-right whitespace-nowrap">{isId ? 'Peserta' : 'Count'}</th>
+                    <th className="py-2 px-2 text-center whitespace-nowrap">PDF</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-orange-100/70 bg-white">
+                  {filteredSidebarActivities.length > 0 ? (
+                    filteredSidebarActivities.map((item) => {
+                      const { activity, outputCode } = item;
+                      const isSelected = activeActivity?.id === activity.id;
+                      const partCount = attendanceCountByActivityMap.get(activity.id) || 0;
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-orange-100">
-                      <span>{activity.location}</span>
-                      <span className="font-bold text-slate-700 bg-white px-1.5 py-0.5 rounded border border-orange-100 tabular-nums">
-                        {partCount} {isId ? 'Partisipan' : 'Participants'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                      return (
+                        <tr
+                          key={activity.id}
+                          onClick={() => setSelectedActivityId(activity.id)}
+                          className={`cursor-pointer transition ${
+                            isSelected
+                              ? 'bg-orange-100/80 text-slate-900'
+                              : 'hover:bg-orange-50/50 text-slate-800'
+                          }`}
+                        >
+                          <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
+                            <div className="font-bold text-orange-800 text-[11px] tabular-nums">
+                              {activity.code}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-medium">
+                              {outputCode}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2.5 align-top min-w-[160px]">
+                            <div className="font-semibold text-slate-900 line-clamp-2 leading-snug">
+                              {activity.title}
+                            </div>
+                            <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-[200px]" title={activity.location}>
+                              {activity.location} {activity.startDate ? `· ${activity.startDate}` : ''}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 align-top text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                            {partCount}
+                          </td>
+                          <td
+                            className="py-2.5 px-2 align-top text-center whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleExportActivityPdf(item)}
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                              title={isId ? 'Export daftar peserta kegiatan ini ke PDF' : 'Export participant list to PDF'}
+                            >
+                              <FileDown className="w-3 h-3" />
+                              <span>PDF</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="py-8 px-4 text-center text-slate-400 text-xs">
+                        {isId ? 'Tidak ada kegiatan yang cocok dengan pencarian.' : 'No matching activities found.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Selected Activity Detail, Anti Double Counting Roster & Registration (8 Cols) */}
+        {/* Right Column: Selected Activity Detail, Anti Double Counting Roster & Registration (7 Cols) */}
         {activeActivity ? (
-          <div className="lg:col-span-8 space-y-4">
+          <div className="lg:col-span-7 space-y-4">
             {/* Activity Overview Header */}
             <div className="bg-white rounded-xl p-5 border border-orange-100 shadow-2xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -892,6 +1000,16 @@ export default function ActivityManager({
                       : 'The system automatically tracks prior participant engagements to prevent double-counting in project indicators.'}
                   </p>
                 </div>
+                {activeActivityItem && (
+                  <button
+                    type="button"
+                    onClick={() => handleExportActivityPdf(activeActivityItem)}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 self-start sm:self-auto"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>{isId ? 'Export Daftar Peserta (PDF)' : 'Export Participant List (PDF)'}</span>
+                  </button>
+                )}
               </div>
 
               {/* Form Input Partisipan / Add Participant */}
@@ -1109,8 +1227,8 @@ export default function ActivityManager({
             </div>
           </div>
         ) : (
-          <div className="lg:col-span-8 p-12 text-center text-slate-400 bg-white rounded-xl border border-orange-100">
-            {isId ? 'Pilih kegiatan di sebelah kiri untuk melihat presensi partisipan.' : 'Select an activity on the left to view attendance roster.'}
+          <div className="lg:col-span-7 p-12 text-center text-slate-400 bg-white rounded-xl border border-orange-100">
+            {isId ? 'Pilih kegiatan di tabel sebelah kiri untuk melihat presensi partisipan.' : 'Select an activity in the table on the left to view attendance roster.'}
           </div>
         )}
       </div>
