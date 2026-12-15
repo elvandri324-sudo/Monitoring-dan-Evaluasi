@@ -385,7 +385,7 @@ export function analyzeActivityBeneficiaryImport(
   existingAttendances: ActivityAttendance[],
   options: UnifiedImportOptions
 ): UnifiedImportPlan {
-  const defaultDate = options.defaultActivityDate || '2025-07-01';
+  const defaultDate = options.defaultActivityDate ?? '';
   const defaultProv = options.targetProjectProvince || 'Maluku';
   const defaultReg = options.targetProjectRegency || 'Maluku Tengah';
   const duplicateStrategy = options.duplicateBeneficiaryStrategy || 'skip';
@@ -821,7 +821,7 @@ export function analyzeActivityBeneficiaryImport(
           ...(phone ? { phone } : {}),
           ...(occupation ? { occupation } : {}),
           registeredProjectId: options.targetProjectId,
-          createdAt: resolvedDate,
+          createdAt: resolvedDate || new Date().toISOString().slice(0, 10),
         };
         benEntry = {
           beneficiary: newBen,
@@ -1468,3 +1468,97 @@ export function reconcileDuplicateImportedActivities(
     attRecordsToUpsert,
   };
 }
+
+/**
+ * Reconciles imported BTT activity dates against exact dates from `bttDataset.json`:
+ * - Activities with an explicit date in BTT PDF retain/restore that exact ISO date.
+ * - Activities whose date was masked (`#############`) in BTT PDF and currently hold
+ *   the legacy fabricated fallback `'2025-07-01'` are cleared to `''` (preserving any
+ *   custom date already entered manually by the user).
+ */
+export function reconcileBttActivityDates(
+  projects: Project[],
+  bttRows: BttCompactRow[]
+): {
+  changed: boolean;
+  updatedProjects: Project[];
+  changedProjects: Project[];
+  clearedCount: number;
+  restoredCount: number;
+} {
+  const uniqueGroups: { normTitle: string; rawDt: string }[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const r of bttRows) {
+    const normTitle = normalizeText(r.act || '');
+    if (!normTitle) continue;
+    const rawDt = r.dt || '';
+    const key = `${normTitle}::${rawDt || 'nodate'}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      uniqueGroups.push({ normTitle, rawDt });
+    }
+  }
+
+  const changedProjects: Project[] = [];
+  let clearedCount = 0;
+  let restoredCount = 0;
+
+  const updatedProjects = projects.map((proj) => {
+    const expectedDateById = new Map<string, string>();
+    for (const g of uniqueGroups) {
+      const detId = `imp-act-${fnv1aHash(`${proj.id}::${g.normTitle}::${g.rawDt || 'nodate'}`)}`;
+      expectedDateById.set(detId, g.rawDt);
+    }
+
+    let projectChanged = false;
+    const nextOutcomes = (proj.outcomes || []).map((oc) => ({
+      ...oc,
+      outputs: (oc.outputs || []).map((op) => ({
+        ...op,
+        activities: (op.activities || []).map((act) => {
+          if (!expectedDateById.has(act.id)) return act;
+          const expectedDate = expectedDateById.get(act.id) || '';
+
+          // Masked in BTT PDF (#############) and still holding legacy fabricated 2025-07-01 fallback
+          if (!expectedDate && act.startDate === '2025-07-01') {
+            projectChanged = true;
+            clearedCount++;
+            return {
+              ...act,
+              startDate: '',
+              endDate: '',
+            };
+          }
+
+          // Explicit date in BTT PDF that differs from stored empty or legacy fallback date
+          if (expectedDate && (!act.startDate || (act.startDate === '2025-07-01' && expectedDate !== '2025-07-01'))) {
+            projectChanged = true;
+            restoredCount++;
+            return {
+              ...act,
+              startDate: expectedDate,
+              endDate: expectedDate,
+            };
+          }
+
+          return act;
+        }),
+      })),
+    }));
+
+    if (!projectChanged) return proj;
+    const updatedProj: Project = { ...proj, outcomes: nextOutcomes };
+    changedProjects.push(updatedProj);
+    return updatedProj;
+  });
+
+  return {
+    changed: changedProjects.length > 0,
+    updatedProjects,
+    changedProjects,
+    clearedCount,
+    restoredCount,
+  };
+}
+

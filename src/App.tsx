@@ -67,6 +67,7 @@ import {
   bttRowsToRawRecords,
   BttCompactRow,
   buildProjectWithImportedActivities,
+  reconcileBttActivityDates,
   reconcileDuplicateImportedActivities,
 } from './utils/activityBeneficiaryImport';
 
@@ -143,6 +144,7 @@ export default function App() {
   const lastLoginUpdatedUidRef = useRef<string | null>(null);
   const bttAutoImportAttemptedRef = useRef<string | null>(null);
   const bttMergeCheckedRef = useRef<string | null>(null);
+  const bttDateReconciledRef = useRef<string | null>(null);
   const loginToastTimerRef = useRef<number | null>(null);
 
   // Purge any legacy browser localStorage data keys so all browsers read exclusively from Firebase
@@ -224,6 +226,7 @@ export default function App() {
         lastLoginUpdatedUidRef.current = null;
         bttAutoImportAttemptedRef.current = null;
         bttMergeCheckedRef.current = null;
+        bttDateReconciledRef.current = null;
         setFirebaseUser(null);
         setFirebaseSyncing(false);
         setWorkspaceSyncedOnce(false);
@@ -837,8 +840,8 @@ export default function App() {
       location: activityData.location || 'Lokasi Kegiatan',
       province: activityData.province || 'Jawa Barat',
       regency: activityData.regency || 'Kabupaten Terkait',
-      startDate: activityData.startDate || new Date().toISOString().split('T')[0],
-      endDate: activityData.endDate || new Date().toISOString().split('T')[0],
+      startDate: activityData.startDate !== undefined ? activityData.startDate : new Date().toISOString().split('T')[0],
+      endDate: activityData.endDate !== undefined ? activityData.endDate : activityData.startDate || '',
       budgetAllocated: Number(activityData.budgetAllocated) || 0,
       budgetSpent: Number(activityData.budgetSpent) || 0,
       status: activityData.status || 'Direncanakan',
@@ -1339,7 +1342,7 @@ export default function App() {
             targetProjectId,
             targetProjectProvince: plasmaMatch?.province || 'Maluku',
             targetProjectRegency: plasmaMatch?.targetLocations?.[0] || 'Maluku Tengah',
-            defaultActivityDate: '2025-07-01',
+            defaultActivityDate: '',
             duplicateBeneficiaryStrategy: 'skip',
           }
         );
@@ -1448,6 +1451,60 @@ export default function App() {
     attendances,
     batchUpsertRecordsToCloud,
     batchDeleteRecordsFromCloud,
+  ]);
+
+  // One-time reconciliation to clear legacy fabricated '2025-07-01' fallback on BTT activities whose PDF date was '#############'
+  useEffect(() => {
+    if (
+      !isCloudConnected ||
+      !workspaceSyncedOnce ||
+      !firebaseUser ||
+      !userSession ||
+      !userSession.isLoggedIn ||
+      disabledStatus ||
+      !canEdit ||
+      bttAutoSyncing ||
+      projects.length === 0
+    ) {
+      return;
+    }
+
+    if (bttDateReconciledRef.current === firebaseUser.uid) {
+      return;
+    }
+    bttDateReconciledRef.current = firebaseUser.uid;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const mod = await import('./data/bttDataset.json');
+        if (cancelled) return;
+        const compactRows = (mod.default || mod) as BttCompactRow[];
+        const reconciled = reconcileBttActivityDates(projects, compactRows);
+        if (!reconciled.changed || cancelled) return;
+
+        setProjects(reconciled.updatedProjects);
+        if (reconciled.changedProjects.length > 0) {
+          batchUpsertRecordsToCloud('projects', reconciled.changedProjects);
+        }
+      } catch {
+        // Non-blocking reconciliation
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isCloudConnected,
+    workspaceSyncedOnce,
+    firebaseUser,
+    userSession,
+    disabledStatus,
+    canEdit,
+    bttAutoSyncing,
+    projects,
+    batchUpsertRecordsToCloud,
   ]);
 
   // Projects strictly accessible to the logged in user

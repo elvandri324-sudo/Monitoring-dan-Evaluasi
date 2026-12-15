@@ -549,7 +549,14 @@ export default function ActivityCalendar({
                 <span className="text-[10px] font-semibold text-slate-400 block">{isId ? 'Jadwal Pelaksanaan' : 'Execution Schedule'}</span>
                 <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5">
                   <CalendarIcon className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                  {selectedActivityItem.activity.startDate} {isId ? 's/d' : 'to'} {selectedActivityItem.activity.endDate}
+                  {selectedActivityItem.activity.startDate
+                    ? selectedActivityItem.activity.endDate &&
+                      selectedActivityItem.activity.endDate !== selectedActivityItem.activity.startDate
+                      ? `${selectedActivityItem.activity.startDate} ${isId ? 's/d' : 'to'} ${selectedActivityItem.activity.endDate}`
+                      : selectedActivityItem.activity.startDate
+                    : isId
+                    ? 'Belum tertera (### di PDF BTT)'
+                    : 'Not specified'}
                 </span>
               </div>
 

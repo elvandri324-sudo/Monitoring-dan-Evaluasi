@@ -134,10 +134,13 @@ export function exportSingleActivityToPDF({
   }
 
   // Metadata Key-Value Table
-  const dateDisplay =
-    activity.endDate && activity.endDate !== activity.startDate
+  const dateDisplay = activity.startDate
+    ? activity.endDate && activity.endDate !== activity.startDate
       ? `${activity.startDate} s/d ${activity.endDate}`
-      : activity.startDate || '-';
+      : activity.startDate
+    : isId
+    ? 'Belum tertera (###)'
+    : 'Not specified';
   const locationDisplay = [activity.location, activity.regency, activity.province].filter(Boolean).join(', ');
   const budgetDisplay = `Rp ${(Number(activity.budgetAllocated || 0) / 1000000).toFixed(1)} ${isId ? 'Jt' : 'M'}`;
 
@@ -349,7 +352,7 @@ export function exportSingleActivityToPDF({
   addPageFooters(doc, isId);
 
   const fileCode = sanitizeFilePart(activity.code || 'KEGIATAN');
-  const fileDate = sanitizeFilePart(activity.startDate || new Date().toISOString().split('T')[0]);
+  const fileDate = sanitizeFilePart(activity.startDate || 'tanpa_tanggal');
   doc.save(`Laporan_Kegiatan_${fileCode}_${fileDate}.pdf`);
 }
 
@@ -430,7 +433,7 @@ export function exportActivitiesByOutputToPDF(
         String(idx + 1),
         act.code,
         act.title,
-        act.startDate || '-',
+        act.startDate || (isId ? 'Belum tertera' : 'Not specified'),
         [act.location, act.regency].filter(Boolean).join(', ') || '-',
         act.status,
         `${femaleCount} P / ${maleCount} L`,

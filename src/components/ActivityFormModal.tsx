@@ -136,8 +136,8 @@ export default function ActivityFormModal({
       location: location.trim() || (isId ? 'Lokasi Kegiatan' : 'Activity Venue'),
       province: province.trim() || currentProject?.province || 'Jawa Barat',
       regency: regency.trim() || (isId ? 'Kabupaten Terkait' : 'Target Regency'),
-      startDate: startDate || new Date().toISOString().split('T')[0],
-      endDate: endDate || startDate || new Date().toISOString().split('T')[0],
+      startDate: startDate || (editingActivity ? '' : new Date().toISOString().split('T')[0]),
+      endDate: endDate || startDate || (editingActivity ? '' : new Date().toISOString().split('T')[0]),
       budgetAllocated: Number(budgetAllocated) || 0,
       budgetSpent: Number(budgetSpent) || 0,
       status: status,
@@ -333,7 +333,7 @@ export default function ActivityFormModal({
               </label>
               <input
                 type="date"
-                required
+                required={!editingActivity}
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-full p-2.5 bg-orange-50/30 border border-orange-200 rounded-xl text-slate-900 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-orange-500"
@@ -346,7 +346,7 @@ export default function ActivityFormModal({
               </label>
               <input
                 type="date"
-                required
+                required={!editingActivity}
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-full p-2.5 bg-orange-50/30 border border-orange-200 rounded-xl text-slate-900 focus:bg-white focus:outline-hidden focus:ring-2 focus:ring-orange-500"

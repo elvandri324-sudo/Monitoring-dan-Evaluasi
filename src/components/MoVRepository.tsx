@@ -1336,7 +1336,7 @@ export default function MoVRepository({
                                                                   {act.title}
                                                                 </span>
                                                                 <span className="text-[10px] text-slate-500 ml-2 hidden sm:inline">
-                                                                  ({act.location} • {act.startDate})
+                                                                  ({act.location}{act.startDate ? ` • ${act.startDate}` : ''})
                                                                 </span>
                                                               </div>
                                                             </div>

@@ -646,7 +646,16 @@ export default function ActivityManager({
                                     </button>
                                   </td>
                                   <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap tabular-nums">
-                                    {act.startDate || '-'}
+                                    {act.startDate ? (
+                                      <span className="text-slate-700 font-medium">{act.startDate}</span>
+                                    ) : (
+                                      <span
+                                        className="text-amber-700/90 italic text-[11px]"
+                                        title={isId ? 'Tanggal pada file PDF BTT tercetak #############' : 'Date masked (#############) in BTT PDF'}
+                                      >
+                                        {isId ? 'Belum tertera (###)' : 'Not specified (###)'}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-3 text-slate-600 max-w-[200px]">
                                     <div className="truncate" title={[act.location, act.regency].filter(Boolean).join(', ')}>
@@ -835,7 +844,7 @@ export default function ActivityManager({
                               {activity.title}
                             </div>
                             <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-[200px]" title={activity.location}>
-                              {activity.location} {activity.startDate ? `· ${activity.startDate}` : ''}
+                              {activity.location} · {activity.startDate || (isId ? 'Tgl belum tertera' : 'Date N/A')}
                             </div>
                           </td>
                           <td className="py-2.5 px-2 align-top text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
@@ -954,7 +963,9 @@ export default function ActivityManager({
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block">{isId ? 'Tanggal:' : 'Date:'}</span>
-                  <span className="font-semibold text-slate-800">{activeActivity.startDate}</span>
+                  <span className={`font-semibold ${activeActivity.startDate ? 'text-slate-800' : 'text-amber-700 italic'}`}>
+                    {activeActivity.startDate || (isId ? 'Belum tertera (### di PDF BTT)' : 'Not specified (### in PDF)')}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 block">{isId ? 'Penanggung Jawab (PIC):' : 'Lead Person (PIC):'}</span>

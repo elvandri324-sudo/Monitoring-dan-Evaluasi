@@ -99,7 +99,7 @@ export default function ImportCenter({
     'Proyek Plasma-B — Pengelolaan Sampah & Pemberdayaan Maluku Tengah'
   );
   const [targetOutputId, setTargetOutputId] = useState<string>('');
-  const [defaultActivityDate, setDefaultActivityDate] = useState<string>('2025-07-01');
+  const [defaultActivityDate, setDefaultActivityDate] = useState<string>('');
   const [activityDateOverrides, setActivityDateOverrides] = useState<Record<string, string>>({});
   const [duplicateStrategy, setDuplicateStrategy] = useState<'skip' | 'update'>('skip');
 
@@ -718,12 +718,12 @@ export default function ImportCenter({
               {/* Default Date for Missing/Masked Dates */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  {isId ? 'Tanggal Default (Jika Kosong / ###)' : 'Fallback Date (If Missing / ###)'}
+                  {isId ? 'Tanggal Default Opsional (Jika Kosong / ###)' : 'Optional Fallback Date (If Missing / ###)'}
                 </label>
                 <input
                   type="date"
                   value={defaultActivityDate}
-                  onChange={(e) => setDefaultActivityDate(e.target.value || '2025-07-01')}
+                  onChange={(e) => setDefaultActivityDate(e.target.value)}
                   className="w-full text-xs px-3 py-2 bg-orange-50/40 border border-orange-200 rounded-xl font-medium text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                 />
               </div>
@@ -829,8 +829,8 @@ export default function ImportCenter({
                 {plan.summary.activitiesWithMissingDateCount > 0 && (
                   <p className="text-[11px] text-amber-700 font-medium">
                     {isId
-                      ? `Catatan: ${plan.summary.activitiesWithMissingDateCount} kegiatan memiliki format tanggal terpotong (###) — menggunakan tanggal default ${defaultActivityDate} (dapat diubah per baris di tabel bawah).`
-                      : `Note: ${plan.summary.activitiesWithMissingDateCount} activities had masked dates (###) — using default date ${defaultActivityDate}.`}
+                      ? `Catatan: ${plan.summary.activitiesWithMissingDateCount} kegiatan memiliki tanggal terpotong (###) di PDF${defaultActivityDate ? ` — memakai tanggal default ${defaultActivityDate}` : ' — ditandai "Belum tertera" (dapat diisi per baris di bawah)'}.`
+                      : `Note: ${plan.summary.activitiesWithMissingDateCount} activities had masked dates (###)${defaultActivityDate ? ` — using fallback ${defaultActivityDate}` : ' — marked "Not specified" unless filled below'}.`}
                   </p>
                 )}
               </div>
@@ -1010,7 +1010,13 @@ export default function ImportCenter({
                               />
                               {act.hasMissingOriginalDate && (
                                 <span className="text-[10px] text-amber-700 font-medium">
-                                  {isId ? 'Asli: ### (pakai default)' : 'Orig: ### (fallback)'}
+                                  {isId
+                                    ? defaultActivityDate
+                                      ? 'Asli: ### (pakai default)'
+                                      : 'Asli: ### (belum tertera)'
+                                    : defaultActivityDate
+                                    ? 'Orig: ### (fallback)'
+                                    : 'Orig: ### (not specified)'}
                                 </span>
                               )}
                             </div>
