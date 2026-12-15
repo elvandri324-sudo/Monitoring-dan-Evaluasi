@@ -204,7 +204,7 @@ export function exportActivityAttendanceToXLSX(
       'Kabupaten / Kota': ben?.regency || '-',
       'Peran dalam Kegiatan': att.roleInActivity || 'Peserta',
       'Status Kehadiran': att.attendanceStatus,
-      'Tanggal Kehadiran': att.attendanceDate,
+      'Tanggal Kehadiran': actInfo ? (actInfo.act.startDate || att.attendanceDate) : att.attendanceDate,
       'Terverifikasi Oleh': att.verifiedBy || '-'
     };
   });

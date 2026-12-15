@@ -1473,10 +1473,11 @@ export default function App() {
       return;
     }
 
-    if (bttDateReconciledRef.current === firebaseUser.uid) {
+    const datasetReconcileKey = `${firebaseUser.uid}:btt-074be73b-v1`;
+    if (bttDateReconciledRef.current === datasetReconcileKey) {
       return;
     }
-    bttDateReconciledRef.current = firebaseUser.uid;
+    bttDateReconciledRef.current = datasetReconcileKey;
 
     let cancelled = false;
     (async () => {
