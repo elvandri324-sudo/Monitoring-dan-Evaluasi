@@ -18,8 +18,6 @@ import {
   Layers,
   Building2,
   MapPin,
-  ChevronLeft,
-  ChevronRight,
   Calendar
 } from 'lucide-react';
 import { Beneficiary, ActivityAttendance, Project, TargetGroup, BeneficiaryLevel } from '../types';
@@ -27,6 +25,7 @@ import ImportBeneficiariesModal from './ImportBeneficiariesModal';
 import { useLanguage } from '../context/LanguageContext';
 import { formatGender, formatIplcStatus, formatAgeGroup, formatTargetGroup, formatBeneficiaryLevel, formatDisabilityDifficultyLevel } from '../utils/bilingual';
 import { exportBeneficiariesToXLSX } from '../utils/exportXlsx';
+import PaginationControls from './PaginationControls';
 
 interface BeneficiaryDatabaseProps {
   beneficiaries: Beneficiary[];
@@ -81,9 +80,9 @@ export default function BeneficiaryDatabase({
   // Notification / Toast
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Pagination state (50 rows per page for smooth rendering with 3,000+ beneficiaries)
+  // Pagination state (configurable rows per page for smooth rendering with 3,000+ beneficiaries)
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const ITEMS_PER_PAGE = 50;
+  const [itemsPerPage, setItemsPerPage] = useState<number>(25);
 
   const selectAllCheckboxRef = useRef<HTMLInputElement>(null);
 
@@ -252,17 +251,17 @@ export default function BeneficiaryDatabase({
     });
   }, [beneficiaries, searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage, matchingActivityBenIds]);
 
-  // Reset to page 1 when filters or search change
+  // Reset to page 1 when filters, search, or page size change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage, filterActivityMonth, filterActivityDate]);
+  }, [searchQuery, filterGender, filterAgeGroup, filterDisability, filterIplc, filterTargetGroup, filterLevel, filterVillage, filterActivityMonth, filterActivityDate, itemsPerPage]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredList.length / ITEMS_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(filteredList.length / itemsPerPage));
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const paginatedBeneficiaries = useMemo(() => {
-    const start = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
-    return filteredList.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredList, safeCurrentPage]);
+    const start = (safeCurrentPage - 1) * itemsPerPage;
+    return filteredList.slice(start, start + itemsPerPage);
+  }, [filteredList, safeCurrentPage, itemsPerPage]);
 
   // Calculate selection states for current filtered list
   const filteredIds = useMemo(() => filteredList.map(b => b.id), [filteredList]);
@@ -1104,40 +1103,16 @@ export default function BeneficiaryDatabase({
         </div>
 
         {/* Pagination Footer */}
-        {filteredList.length > ITEMS_PER_PAGE && (
-          <div className="px-4 py-3 border-t border-orange-100 bg-orange-50/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
-            <span className="tabular-nums">
-              {isId ? 'Menampilkan' : 'Showing'}{' '}
-              <strong>{((safeCurrentPage - 1) * ITEMS_PER_PAGE + 1).toLocaleString('id-ID')}</strong>–
-              <strong>{Math.min(safeCurrentPage * ITEMS_PER_PAGE, filteredList.length).toLocaleString('id-ID')}</strong>{' '}
-              {isId ? 'dari' : 'of'} <strong>{filteredList.length.toLocaleString('id-ID')}</strong>{' '}
-              {isId ? 'penerima manfaat' : 'beneficiaries'}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={safeCurrentPage <= 1}
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                className="px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white hover:bg-orange-50 disabled:opacity-40 flex items-center gap-1 font-semibold"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>{isId ? 'Sebelumnya' : 'Prev'}</span>
-              </button>
-              <span className="px-2.5 py-1 font-bold text-slate-800 tabular-nums">
-                {safeCurrentPage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safeCurrentPage >= totalPages}
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                className="px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white hover:bg-orange-50 disabled:opacity-40 flex items-center gap-1 font-semibold"
-              >
-                <span>{isId ? 'Berikutnya' : 'Next'}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
+        <PaginationControls
+          currentPage={safeCurrentPage}
+          totalItems={filteredList.length}
+          itemsPerPage={itemsPerPage}
+          onPageChange={setCurrentPage}
+          onItemsPerPageChange={setItemsPerPage}
+          pageSizeOptions={[10, 25, 50, 100]}
+          itemLabel={isId ? 'penerima manfaat' : 'beneficiaries'}
+          language={language}
+        />
       </div>
 
       {/* ===================================================================== */}

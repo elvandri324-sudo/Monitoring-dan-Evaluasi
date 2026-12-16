@@ -1154,77 +1154,9 @@ export default function LogframeManager({
               )}
             </div>
 
-            <p className="text-sm font-medium text-white leading-relaxed mb-4 max-w-4xl">
+            <p className="text-sm font-medium text-white leading-relaxed max-w-4xl">
               {activeProject.goalStatement}
             </p>
-
-            {/* Goal Indicators Cards */}
-            {activeProject.goalIndicators && activeProject.goalIndicators.length > 0 && (
-              <div className="space-y-3 pt-3 border-t border-white/25">
-                <span className="text-xs font-semibold text-orange-50 block uppercase tracking-wider">
-                  {isId ? 'Indikator Capaian Dampak Jangka Panjang (Goal Indicators):' : 'Long-Term Impact Achievement Indicators (Goal Indicators):'}
-                </span>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {activeProject.goalIndicators.map(ind => {
-                    const pct = ind.target > 0 ? (ind.actual / ind.target) * 100 : 0;
-                    return (
-                      <div key={ind.id} className="bg-white/95 rounded-xl p-4 border border-emerald-200 text-xs text-slate-800 space-y-3 shadow-xs">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <span className="font-bold text-emerald-700 font-mono text-xs">{ind.code}</span>
-                            <h4 className="text-slate-900 font-bold text-xs mt-0.5">{ind.name}</h4>
-                          </div>
-                          {getStatusBadge(ind.status)}
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 bg-emerald-50/60 p-2.5 rounded-lg text-[11px] text-slate-600 border border-emerald-100">
-                          <div>Baseline: <strong className="text-slate-900 block">{ind.baseline} {formatUnit(ind.unit, language)}</strong></div>
-                          <div>Target: <strong className="text-slate-900 block">{ind.target} {formatUnit(ind.unit, language)}</strong></div>
-                          <div>{isId ? 'Realisasi:' : 'Actual:'} <strong className="text-emerald-700 block">{ind.actual} {formatUnit(ind.unit, language)}</strong></div>
-                        </div>
-
-                        {renderProgressBar(ind.actual, ind.target, pct)}
-
-                        <div className="flex flex-wrap items-center justify-between text-[11px] text-slate-500 gap-2 pt-2 border-t border-orange-100">
-                          <div className="flex items-center gap-2">
-                            {ind.movDocuments && ind.movDocuments.length > 0 && (
-                              <span className="text-emerald-700 font-semibold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                                <Paperclip className="w-3 h-3" />
-                                {ind.movDocuments.length} MoV
-                              </span>
-                            )}
-                          </div>
-                          {isAdmin && (
-                            <div className="flex items-center gap-1">
-                              <button
-                                onClick={() => setEditingIndicatorProgress({ projectId: activeProject.id, indicator: ind })}
-                                className="text-orange-700 hover:text-orange-800 font-semibold flex items-center gap-1 px-2 py-1 bg-orange-50 hover:bg-orange-100 rounded-lg border border-orange-200 transition"
-                              >
-                                <Edit3 className="w-3 h-3" /> {isId ? 'Catat Capaian' : 'Record Progress'}
-                              </button>
-                              <button
-                                onClick={() => handleOpenEditIndicatorDetails(activeProject.id, ind)}
-                                className="p-1 text-slate-400 hover:text-orange-600"
-                                title={isId ? "Edit Detail" : "Edit Details"}
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                              <button
-                                onClick={() => setIndicatorToDelete({ projectId: activeProject.id, indicator: ind })}
-                                className="p-1 text-rose-500 hover:text-rose-700"
-                                title={isId ? "Hapus" : "Delete"}
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Outcomes Hierarchy Container */}

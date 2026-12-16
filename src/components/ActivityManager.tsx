@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { 
   CalendarCheck2, 
   Plus, 
@@ -35,6 +35,7 @@ import {
   exportActivitiesByOutputToPDF,
   OutputActivityGroupForPdf
 } from '../utils/exportActivityPdf';
+import PaginationControls from './PaginationControls';
 
 interface ActivityManagerProps {
   projects: Project[];
@@ -78,6 +79,12 @@ export default function ActivityManager({
   const [selectedMonthFilter, setSelectedMonthFilter] = useState<string>('all');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>('');
   const [collapsedOutputIds, setCollapsedOutputIds] = useState<Record<string, boolean>>({});
+  const [outputPages, setOutputPages] = useState<Record<string, number>>({});
+  const [tablePageSize, setTablePageSize] = useState<number>(20);
+  const [sidebarPage, setSidebarPage] = useState<number>(1);
+  const [sidebarPageSize, setSidebarPageSize] = useState<number>(10);
+  const [participantPage, setParticipantPage] = useState<number>(1);
+  const [participantPageSize, setParticipantPageSize] = useState<number>(15);
   const [searchBeneficiaryQuery, setSearchBeneficiaryQuery] = useState('');
   const [selectedBeneficiaryIdToAdd, setSelectedBeneficiaryIdToAdd] = useState('');
   const [participantRoleInput, setParticipantRoleInput] = useState<any>('Peserta');
@@ -378,6 +385,10 @@ export default function ActivityManager({
 
   const handleOpenActivityDetail = (activityId: string) => {
     setSelectedActivityId(activityId);
+    const sidebarIdx = filteredSidebarActivities.findIndex(item => item.activity.id === activityId);
+    if (sidebarIdx >= 0) {
+      setSidebarPage(Math.floor(sidebarIdx / sidebarPageSize) + 1);
+    }
     setViewMode('detail');
   };
 
@@ -421,6 +432,33 @@ export default function ActivityManager({
       };
     });
   }, [currentActivityAttendances, beneficiaryByIdMap, attendanceCountByBeneficiaryMap]);
+
+  // Reset pagination states when filters or active items change
+  useEffect(() => {
+    setOutputPages({});
+  }, [tableSearchQuery, selectedProjectId, selectedOutputFilter, selectedMonthFilter, selectedDateFilter, tablePageSize]);
+
+  useEffect(() => {
+    setSidebarPage(1);
+  }, [sidebarSearchQuery, selectedProjectId, selectedMonthFilter, selectedDateFilter, sidebarPageSize]);
+
+  useEffect(() => {
+    setParticipantPage(1);
+  }, [activeActivity?.id, participantPageSize]);
+
+  const totalSidebarPages = Math.max(1, Math.ceil(filteredSidebarActivities.length / sidebarPageSize));
+  const safeSidebarPage = Math.min(sidebarPage, totalSidebarPages);
+  const paginatedSidebarActivities = useMemo(() => {
+    const start = (safeSidebarPage - 1) * sidebarPageSize;
+    return filteredSidebarActivities.slice(start, start + sidebarPageSize);
+  }, [filteredSidebarActivities, safeSidebarPage, sidebarPageSize]);
+
+  const totalParticipantPages = Math.max(1, Math.ceil(currentParticipants.length / participantPageSize));
+  const safeParticipantPage = Math.min(participantPage, totalParticipantPages);
+  const participantStartIndex = (safeParticipantPage - 1) * participantPageSize;
+  const paginatedParticipants = useMemo(() => {
+    return currentParticipants.slice(participantStartIndex, participantStartIndex + participantPageSize);
+  }, [currentParticipants, participantStartIndex, participantPageSize]);
 
   // Check selected beneficiary for double-counting warning
   const previewBeneficiary = selectedBeneficiaryIdToAdd ? beneficiaryByIdMap.get(selectedBeneficiaryIdToAdd) : undefined;
@@ -725,6 +763,11 @@ export default function ActivityManager({
             <div className="space-y-4">
               {groupedByOutput.map((group) => {
                 const isCollapsed = !!collapsedOutputIds[group.outputId];
+                const totalGroupPages = Math.max(1, Math.ceil(group.items.length / tablePageSize));
+                const currentGroupPage = Math.min(outputPages[group.outputId] || 1, totalGroupPages);
+                const startIdx = (currentGroupPage - 1) * tablePageSize;
+                const paginatedGroupItems = group.items.slice(startIdx, startIdx + tablePageSize);
+
                 return (
                   <div
                     key={group.outputId}
@@ -773,109 +816,126 @@ export default function ActivityManager({
 
                     {/* Activities Table for this Output */}
                     {!isCollapsed && (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs border-collapse">
-                          <thead>
-                            <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
-                              <th className="py-2.5 px-3 w-10 text-center">No</th>
-                              <th className="py-2.5 px-3 w-28">{isId ? 'Kode' : 'Code'}</th>
-                              <th className="py-2.5 px-3">{isId ? 'Nama Kegiatan' : 'Activity Name'}</th>
-                              <th className="py-2.5 px-3 whitespace-nowrap">{isId ? 'Tanggal' : 'Date'}</th>
-                              <th className="py-2.5 px-3">{isId ? 'Lokasi' : 'Location'}</th>
-                              <th className="py-2.5 px-3">{isId ? 'Status' : 'Status'}</th>
-                              <th className="py-2.5 px-3 text-center whitespace-nowrap">{isId ? 'Disagregasi Gender' : 'Gender Split'}</th>
-                              <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Jumlah Peserta' : 'Participants'}</th>
-                              <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Aksi & PDF' : 'Action & PDF'}</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-orange-100/70">
-                            {group.items.map(({ item, participantCount, femaleCount, maleCount }, idx) => {
-                              const act = item.activity;
-                              return (
-                                <tr key={act.id} className="hover:bg-orange-50/40 transition">
-                                  <td className="py-2.5 px-3 text-center text-slate-400 font-mono tabular-nums">
-                                    {idx + 1}
-                                  </td>
-                                  <td className="py-2.5 px-3 font-bold text-orange-800 whitespace-nowrap tabular-nums">
-                                    {act.code}
-                                  </td>
-                                  <td className="py-2.5 px-3 min-w-[220px]">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenActivityDetail(act.id)}
-                                      className="font-semibold text-slate-900 hover:text-orange-700 text-left transition"
-                                    >
-                                      {act.title}
-                                    </button>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap tabular-nums">
-                                    {act.startDate ? (
-                                      <span className="text-slate-700 font-medium">
-                                        {act.endDate && act.endDate !== act.startDate
-                                          ? `${act.startDate} s/d ${act.endDate}`
-                                          : act.startDate}
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className="text-amber-700/90 italic text-[11px]"
-                                        title={isId ? 'Tanggal pada file PDF BTT tercetak #############' : 'Date masked (#############) in BTT PDF'}
-                                      >
-                                        {isId ? 'Belum tertera (###)' : 'Not specified (###)'}
-                                      </span>
-                                    )}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-slate-600 max-w-[200px]">
-                                    <div className="truncate" title={[act.location, act.regency].filter(Boolean).join(', ')}>
-                                      {act.location || '-'}
-                                    </div>
-                                  </td>
-                                  <td className="py-2.5 px-3 whitespace-nowrap">
-                                    <span
-                                      className={`text-[11px] font-semibold ${
-                                        act.status === 'Selesai'
-                                          ? 'text-emerald-700'
-                                          : act.status === 'Sedang Berjalan'
-                                          ? 'text-amber-700'
-                                          : 'text-slate-600'
-                                      }`}
-                                    >
-                                      {act.status}
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-center text-slate-600 whitespace-nowrap tabular-nums">
-                                    {femaleCount} P / {maleCount} L
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
-                                    {participantCount.toLocaleString('id-ID')}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                              <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
+                                <th className="py-2.5 px-3 w-10 text-center">No</th>
+                                <th className="py-2.5 px-3 w-28">{isId ? 'Kode' : 'Code'}</th>
+                                <th className="py-2.5 px-3">{isId ? 'Nama Kegiatan' : 'Activity Name'}</th>
+                                <th className="py-2.5 px-3 whitespace-nowrap">{isId ? 'Tanggal' : 'Date'}</th>
+                                <th className="py-2.5 px-3">{isId ? 'Lokasi' : 'Location'}</th>
+                                <th className="py-2.5 px-3">{isId ? 'Status' : 'Status'}</th>
+                                <th className="py-2.5 px-3 text-center whitespace-nowrap">{isId ? 'Disagregasi Gender' : 'Gender Split'}</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Jumlah Peserta' : 'Participants'}</th>
+                                <th className="py-2.5 px-3 text-right whitespace-nowrap">{isId ? 'Aksi & PDF' : 'Action & PDF'}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-orange-100/70">
+                              {paginatedGroupItems.map(({ item, participantCount, femaleCount, maleCount }, idx) => {
+                                const act = item.activity;
+                                return (
+                                  <tr key={act.id} className="hover:bg-orange-50/40 transition">
+                                    <td className="py-2.5 px-3 text-center text-slate-400 font-mono tabular-nums">
+                                      {startIdx + idx + 1}
+                                    </td>
+                                    <td className="py-2.5 px-3 font-bold text-orange-800 whitespace-nowrap tabular-nums">
+                                      {act.code}
+                                    </td>
+                                    <td className="py-2.5 px-3 min-w-[220px]">
                                       <button
                                         type="button"
                                         onClick={() => handleOpenActivityDetail(act.id)}
-                                        className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
-                                        title={isId ? 'Lihat detail & daftar hadir' : 'View details & attendance'}
+                                        className="font-semibold text-slate-900 hover:text-orange-700 text-left transition"
                                       >
-                                        <Eye className="w-3 h-3" />
-                                        <span>{isId ? 'Detail' : 'View'}</span>
+                                        {act.title}
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleExportActivityPdf(item)}
-                                        className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
-                                        title={isId ? 'Export kegiatan ini ke PDF' : 'Export this activity to PDF'}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap tabular-nums">
+                                      {act.startDate ? (
+                                        <span className="text-slate-700 font-medium">
+                                          {act.endDate && act.endDate !== act.startDate
+                                            ? `${act.startDate} s/d ${act.endDate}`
+                                            : act.startDate}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className="text-amber-700/90 italic text-[11px]"
+                                          title={isId ? 'Tanggal pada file PDF BTT tercetak #############' : 'Date masked (#############) in BTT PDF'}
+                                        >
+                                          {isId ? 'Belum tertera (###)' : 'Not specified (###)'}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-600 max-w-[200px]">
+                                      <div className="truncate" title={[act.location, act.regency].filter(Boolean).join(', ')}>
+                                        {act.location || '-'}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3 whitespace-nowrap">
+                                      <span
+                                        className={`text-[11px] font-semibold ${
+                                          act.status === 'Selesai'
+                                            ? 'text-emerald-700'
+                                            : act.status === 'Sedang Berjalan'
+                                            ? 'text-amber-700'
+                                            : 'text-slate-600'
+                                        }`}
                                       >
-                                        <FileDown className="w-3 h-3" />
-                                        <span>PDF</span>
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
+                                        {act.status}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-center text-slate-600 whitespace-nowrap tabular-nums">
+                                      {femaleCount} P / {maleCount} L
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                                      {participantCount.toLocaleString('id-ID')}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenActivityDetail(act.id)}
+                                          className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                          title={isId ? 'Lihat detail & daftar hadir' : 'View details & attendance'}
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>{isId ? 'Detail' : 'View'}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleExportActivityPdf(item)}
+                                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                          title={isId ? 'Export kegiatan ini ke PDF' : 'Export this activity to PDF'}
+                                        >
+                                          <FileDown className="w-3 h-3" />
+                                          <span>PDF</span>
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                        <PaginationControls
+                          currentPage={currentGroupPage}
+                          totalItems={group.items.length}
+                          itemsPerPage={tablePageSize}
+                          onPageChange={(page) =>
+                            setOutputPages((prev) => ({
+                              ...prev,
+                              [group.outputId]: page,
+                            }))
+                          }
+                          onItemsPerPageChange={setTablePageSize}
+                          pageSizeOptions={[10, 20, 50, 100]}
+                          itemLabel={isId ? 'kegiatan' : 'activities'}
+                          language={language}
+                        />
+                      </>
                     )}
                   </div>
                 );
@@ -1023,85 +1083,98 @@ export default function ActivityManager({
             </div>
 
             {/* Activities Table */}
-            <div className="max-h-[580px] overflow-auto rounded-lg border border-orange-100">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 z-10">
-                  <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold text-[11px]">
-                    <th className="py-2 px-2.5 whitespace-nowrap">{isId ? 'Kode' : 'Code'}</th>
-                    <th className="py-2 px-2.5">{isId ? 'Kegiatan & Lokasi' : 'Activity & Location'}</th>
-                    <th className="py-2 px-2 text-right whitespace-nowrap">{isId ? 'Peserta' : 'Count'}</th>
-                    <th className="py-2 px-2 text-center whitespace-nowrap">PDF</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-orange-100/70 bg-white">
-                  {filteredSidebarActivities.length > 0 ? (
-                    filteredSidebarActivities.map((item) => {
-                      const { activity, outputCode } = item;
-                      const isSelected = activeActivity?.id === activity.id;
-                      const partCount = attendanceCountByActivityMap.get(activity.id) || 0;
-
-                      return (
-                        <tr
-                          key={activity.id}
-                          onClick={() => setSelectedActivityId(activity.id)}
-                          className={`cursor-pointer transition ${
-                            isSelected
-                              ? 'bg-orange-100/80 text-slate-900'
-                              : 'hover:bg-orange-50/50 text-slate-800'
-                          }`}
-                        >
-                          <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
-                            <div className="font-bold text-orange-800 text-[11px] tabular-nums">
-                              {activity.code}
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-medium">
-                              {outputCode}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-2.5 align-top min-w-[160px]">
-                            <div className="font-semibold text-slate-900 line-clamp-2 leading-snug">
-                              {activity.title}
-                            </div>
-                            <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-[200px]" title={activity.location}>
-                              {activity.location} ·{' '}
-                              {activity.startDate
-                                ? activity.endDate && activity.endDate !== activity.startDate
-                                  ? `${activity.startDate} – ${activity.endDate}`
-                                  : activity.startDate
-                                : isId
-                                ? 'Tgl belum tertera'
-                                : 'Date N/A'}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-2 align-top text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
-                            {partCount}
-                          </td>
-                          <td
-                            className="py-2.5 px-2 align-top text-center whitespace-nowrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleExportActivityPdf(item)}
-                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
-                              title={isId ? 'Export daftar peserta kegiatan ini ke PDF' : 'Export participant list to PDF'}
-                            >
-                              <FileDown className="w-3 h-3" />
-                              <span>PDF</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan={4} className="py-8 px-4 text-center text-slate-400 text-xs">
-                        {isId ? 'Tidak ada kegiatan yang cocok dengan pencarian.' : 'No matching activities found.'}
-                      </td>
+            <div className="rounded-lg border border-orange-100 overflow-hidden">
+              <div className="max-h-[540px] overflow-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="sticky top-0 z-10">
+                    <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold text-[11px]">
+                      <th className="py-2 px-2.5 whitespace-nowrap">{isId ? 'Kode' : 'Code'}</th>
+                      <th className="py-2 px-2.5">{isId ? 'Kegiatan & Lokasi' : 'Activity & Location'}</th>
+                      <th className="py-2 px-2 text-right whitespace-nowrap">{isId ? 'Peserta' : 'Count'}</th>
+                      <th className="py-2 px-2 text-center whitespace-nowrap">PDF</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-orange-100/70 bg-white">
+                    {paginatedSidebarActivities.length > 0 ? (
+                      paginatedSidebarActivities.map((item) => {
+                        const { activity, outputCode } = item;
+                        const isSelected = activeActivity?.id === activity.id;
+                        const partCount = attendanceCountByActivityMap.get(activity.id) || 0;
+
+                        return (
+                          <tr
+                            key={activity.id}
+                            onClick={() => setSelectedActivityId(activity.id)}
+                            className={`cursor-pointer transition ${
+                              isSelected
+                                ? 'bg-orange-100/80 text-slate-900'
+                                : 'hover:bg-orange-50/50 text-slate-800'
+                            }`}
+                          >
+                            <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
+                              <div className="font-bold text-orange-800 text-[11px] tabular-nums">
+                                {activity.code}
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-medium">
+                                {outputCode}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2.5 align-top min-w-[160px]">
+                              <div className="font-semibold text-slate-900 line-clamp-2 leading-snug">
+                                {activity.title}
+                              </div>
+                              <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-[200px]" title={activity.location}>
+                                {activity.location} ·{' '}
+                                {activity.startDate
+                                  ? activity.endDate && activity.endDate !== activity.startDate
+                                    ? `${activity.startDate} – ${activity.endDate}`
+                                    : activity.startDate
+                                  : isId
+                                  ? 'Tgl belum tertera'
+                                  : 'Date N/A'}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 align-top text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                              {partCount}
+                            </td>
+                            <td
+                              className="py-2.5 px-2 align-top text-center whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleExportActivityPdf(item)}
+                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded text-[10px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                                title={isId ? 'Export daftar peserta kegiatan ini ke PDF' : 'Export participant list to PDF'}
+                              >
+                                <FileDown className="w-3 h-3" />
+                                <span>PDF</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="py-8 px-4 text-center text-slate-400 text-xs">
+                          {isId ? 'Tidak ada kegiatan yang cocok dengan pencarian.' : 'No matching activities found.'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationControls
+                currentPage={safeSidebarPage}
+                totalItems={filteredSidebarActivities.length}
+                itemsPerPage={sidebarPageSize}
+                onPageChange={setSidebarPage}
+                onItemsPerPageChange={setSidebarPageSize}
+                pageSizeOptions={[10, 20, 50]}
+                itemLabel={isId ? 'kegiatan' : 'activities'}
+                language={language}
+                compact
+              />
             </div>
           </div>
         </div>
@@ -1376,91 +1449,108 @@ export default function ActivityManager({
 
               {/* Participants Table */}
               {currentParticipants.length > 0 ? (
-                <div className="overflow-x-auto rounded-xl border border-orange-100">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
-                        <th className="py-2.5 px-3">{isId ? 'Nama & NIK' : 'Name & ID'}</th>
-                        <th className="py-2.5 px-2">{isId ? 'Gender & Rentang Usia' : 'Gender & Age Range'}</th>
-                        <th className="py-2.5 px-2">{isId ? 'Disabilitas' : 'Disability'}</th>
-                        <th className="py-2.5 px-2">{isId ? 'Status IPLC' : 'IPLC Status'}</th>
-                        <th className="py-2.5 px-2">{isId ? 'Frekuensi Partisipasi' : 'Participation Count'}</th>
-                        <th className="py-2.5 px-3 text-right">{isId ? 'Aksi' : 'Action'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-orange-100/70">
-                      {currentParticipants.map(({ attendance, beneficiary, totalActivitiesAttended }) => {
-                        if (!beneficiary) return null;
+                <div className="rounded-xl border border-orange-100 overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
+                          <th className="py-2.5 px-2.5 w-10 text-center">No</th>
+                          <th className="py-2.5 px-3">{isId ? 'Nama & NIK' : 'Name & ID'}</th>
+                          <th className="py-2.5 px-2">{isId ? 'Gender & Rentang Usia' : 'Gender & Age Range'}</th>
+                          <th className="py-2.5 px-2">{isId ? 'Disabilitas' : 'Disability'}</th>
+                          <th className="py-2.5 px-2">{isId ? 'Status IPLC' : 'IPLC Status'}</th>
+                          <th className="py-2.5 px-2">{isId ? 'Frekuensi Partisipasi' : 'Participation Count'}</th>
+                          <th className="py-2.5 px-3 text-right">{isId ? 'Aksi' : 'Action'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-orange-100/70">
+                        {paginatedParticipants.map(({ attendance, beneficiary, totalActivitiesAttended }, idx) => {
+                          if (!beneficiary) return null;
 
-                        return (
-                          <tr key={attendance.id} className="hover:bg-orange-50/40 transition">
-                            <td className="py-2.5 px-3 font-medium text-slate-900">
-                              <div className="font-bold">{beneficiary.fullName}</div>
-                              <div className="text-[10px] text-slate-400 font-mono">NIK: {beneficiary.nikOrIdentifier}</div>
-                            </td>
-                            <td className="py-2.5 px-2 text-slate-700">
-                              <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                beneficiary.gender === 'Perempuan' ? 'bg-pink-100 text-pink-800' : 'bg-blue-100 text-blue-800'
-                              }`}>
-                                {formatGender(beneficiary.gender, language)}
-                              </span>
-                              <span className="ml-1.5 text-[11px] text-slate-600 font-medium">
-                                {formatAgeGroup(beneficiary.ageGroup, language)}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-2">
-                              {beneficiary.hasDisability ? (
-                                <div>
-                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800">
-                                    ♿ {beneficiary.disabilityType}
+                          return (
+                            <tr key={attendance.id} className="hover:bg-orange-50/40 transition">
+                              <td className="py-2.5 px-2.5 text-center text-slate-400 font-mono tabular-nums">
+                                {participantStartIndex + idx + 1}
+                              </td>
+                              <td className="py-2.5 px-3 font-medium text-slate-900">
+                                <div className="font-bold">{beneficiary.fullName}</div>
+                                <div className="text-[10px] text-slate-400 font-mono">NIK: {beneficiary.nikOrIdentifier}</div>
+                              </td>
+                              <td className="py-2.5 px-2 text-slate-700">
+                                <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  beneficiary.gender === 'Perempuan' ? 'bg-pink-100 text-pink-800' : 'bg-blue-100 text-blue-800'
+                                }`}>
+                                  {formatGender(beneficiary.gender, language)}
+                                </span>
+                                <span className="ml-1.5 text-[11px] text-slate-600 font-medium">
+                                  {formatAgeGroup(beneficiary.ageGroup, language)}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2">
+                                {beneficiary.hasDisability ? (
+                                  <div>
+                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-100 text-rose-800">
+                                      ♿ {beneficiary.disabilityType}
+                                    </span>
+                                    {beneficiary.disabilityBarrierNotes && (
+                                      <div className="text-[10px] text-slate-500 line-clamp-1" title={beneficiary.disabilityBarrierNotes}>
+                                        {beneficiary.disabilityBarrierNotes}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400 text-[11px]">{isId ? 'Non-Disabilitas' : 'Non-Disability'}</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {formatIplcStatus(beneficiary.iplcStatus, language)}
+                                </span>
+                                {beneficiary.customIplcCommunityName && (
+                                  <div className="text-[10px] text-slate-500 font-medium">
+                                    {beneficiary.customIplcCommunityName}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2">
+                                {totalActivitiesAttended > 1 ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]" title={isId ? 'Partisipan ini sudah mengikuti beberapa kegiatan berbeda, dihitung 1 unik' : 'Attended multiple activities, counted once uniquely'}>
+                                    {totalActivitiesAttended}x {isId ? 'Kegiatan (Multi)' : 'Activities (Multi)'}
                                   </span>
-                                  {beneficiary.disabilityBarrierNotes && (
-                                    <div className="text-[10px] text-slate-500 line-clamp-1" title={beneficiary.disabilityBarrierNotes}>
-                                      {beneficiary.disabilityBarrierNotes}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-slate-400 text-[11px]">{isId ? 'Non-Disabilitas' : 'Non-Disability'}</span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-2">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                {formatIplcStatus(beneficiary.iplcStatus, language)}
-                              </span>
-                              {beneficiary.customIplcCommunityName && (
-                                <div className="text-[10px] text-slate-500 font-medium">
-                                  {beneficiary.customIplcCommunityName}
-                                </div>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-2">
-                              {totalActivitiesAttended > 1 ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]" title={isId ? 'Partisipan ini sudah mengikuti beberapa kegiatan berbeda, dihitung 1 unik' : 'Attended multiple activities, counted once uniquely'}>
-                                  {totalActivitiesAttended}x {isId ? 'Kegiatan (Multi)' : 'Activities (Multi)'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
-                                  1x {isId ? 'Kegiatan (Tunggal)' : 'Activity (Single)'}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-3 text-right">
-                              {isAdmin && (
-                                <button
-                                  onClick={() => onRemoveAttendance(attendance.id)}
-                                  className="text-rose-600 hover:text-rose-800 text-[11px] font-semibold"
-                                  title={isId ? 'Hapus dari daftar hadir kegiatan ini' : 'Remove from attendance roster'}
-                                >
-                                  {isId ? 'Hapus' : 'Delete'}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
+                                    1x {isId ? 'Kegiatan (Tunggal)' : 'Activity (Single)'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                {isAdmin && (
+                                  <button
+                                    onClick={() => onRemoveAttendance(attendance.id)}
+                                    className="text-rose-600 hover:text-rose-800 text-[11px] font-semibold"
+                                    title={isId ? 'Hapus dari daftar hadir kegiatan ini' : 'Remove from attendance roster'}
+                                  >
+                                    {isId ? 'Hapus' : 'Delete'}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationControls
+                    currentPage={safeParticipantPage}
+                    totalItems={currentParticipants.length}
+                    itemsPerPage={participantPageSize}
+                    onPageChange={setParticipantPage}
+                    onItemsPerPageChange={setParticipantPageSize}
+                    pageSizeOptions={[10, 15, 25, 50, 100]}
+                    itemLabel={isId ? 'peserta' : 'participants'}
+                    language={language}
+                    compact
+                  />
                 </div>
               ) : (
                 <div className="p-8 text-center bg-orange-50/30 rounded-xl text-slate-400 text-xs border border-orange-100">
