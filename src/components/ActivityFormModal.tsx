@@ -1,4 +1,4 @@
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import { 
   CalendarCheck2, 
   X, 
@@ -37,10 +37,10 @@ export default function ActivityFormModal({
   const isId = language === 'id';
 
   // Determine selected project
-  const initialProjectId = defaultProjectId && defaultProjectId !== 'all' 
-    ? defaultProjectId 
+  const initialProjectId = defaultProjectId && defaultProjectId !== 'all'
+    ? defaultProjectId
     : (projects[0]?.id || '');
-    
+
   const [selectedProjId, setSelectedProjId] = useState<string>(initialProjectId);
   const [selectedOutcomeId, setSelectedOutcomeId] = useState<string>('');
   const [selectedOutputId, setSelectedOutputId] = useState<string>(defaultOutputId || '');
@@ -61,31 +61,71 @@ export default function ActivityFormModal({
 
   const currentProject = projects.find(p => p.id === selectedProjId) || projects[0];
 
-  // Cascading update when project changes
-  useEffect(() => {
-    if (currentProject) {
-      const firstOutcome = currentProject.outcomes[0];
-      if (firstOutcome) {
-        setSelectedOutcomeId(firstOutcome.id);
-        const firstOutput = firstOutcome.outputs[0];
-        if (firstOutput) {
-          setSelectedOutputId(defaultOutputId || firstOutput.id);
-        }
-      }
-      setProvince(currentProject.province || 'Jawa Barat');
-      setRegency(currentProject.targetLocations[0] || (isId ? 'Kabupaten Terkait' : 'Target Regency'));
-      setLeadPerson(currentProject.teamMembers[0]?.name || 'Project Officer');
-    }
-  }, [currentProject, defaultOutputId, isId]);
+  const generateDefaultActivityCode = (proj: Project | undefined, outputId: string) => {
+    const targetOutput = proj?.outcomes
+      .flatMap(o => o.outputs)
+      .find(op => op.id === outputId);
+    const count = (targetOutput?.activities.length || 0) + 1;
+    const opCodeNum = targetOutput ? targetOutput.code.replace('OP-', '') : '1.1';
+    return `ACT-${opCodeNum}.${count}`;
+  };
 
-  // When editing or opening
+  const wasOpenRef = useRef(false);
+
+  // Initialize modal state once when opened
   useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
+    const ownerProj = editingActivity
+      ? projects.find(p =>
+          p.outcomes.some(oc =>
+            oc.outputs.some(op => op.activities.some(a => a.id === editingActivity.id))
+          )
+        )
+      : undefined;
+
+    const resolvedProj =
+      ownerProj ||
+      projects.find(p => p.id === (defaultProjectId && defaultProjectId !== 'all' ? defaultProjectId : '')) ||
+      projects[0];
+
+    const resolvedProjId = resolvedProj?.id || '';
+    const requestedOutputId = defaultOutputId || editingActivity?.outputId || '';
+
+    const matchedOutcome =
+      resolvedProj?.outcomes.find(oc =>
+        oc.outputs.some(
+          op =>
+            op.id === requestedOutputId ||
+            (editingActivity ? op.activities.some(a => a.id === editingActivity.id) : false)
+        )
+      ) || resolvedProj?.outcomes[0];
+
+    const matchedOutput =
+      matchedOutcome?.outputs.find(op => op.id === requestedOutputId) ||
+      (editingActivity
+        ? matchedOutcome?.outputs.find(op => op.activities.some(a => a.id === editingActivity.id))
+        : undefined) ||
+      matchedOutcome?.outputs[0];
+
+    const resolvedOutcomeId = matchedOutcome?.id || '';
+    const resolvedOutputId = matchedOutput?.id || '';
+
+    setSelectedProjId(resolvedProjId);
+    setSelectedOutcomeId(resolvedOutcomeId);
+    setSelectedOutputId(resolvedOutputId);
+
     if (editingActivity) {
       setCode(editingActivity.code);
       setTitle(editingActivity.title);
       setDescription(editingActivity.description || '');
       setLocation(editingActivity.location || '');
-      setProvince(editingActivity.province || '');
+      setProvince(editingActivity.province || resolvedProj?.province || '');
       setRegency(editingActivity.regency || '');
       setStartDate(editingActivity.startDate || '');
       setEndDate(editingActivity.endDate || '');
@@ -94,26 +134,56 @@ export default function ActivityFormModal({
       setStatus(editingActivity.status || 'Direncanakan');
       setLeadPerson(editingActivity.leadPerson || '');
     } else {
-      // Auto generate code based on selected output
       const today = new Date().toISOString().split('T')[0];
-      const targetOutput = currentProject?.outcomes
-        .flatMap(o => o.outputs)
-        .find(op => op.id === selectedOutputId);
-
-      const count = (targetOutput?.activities.length || 0) + 1;
-      const opCodeNum = targetOutput ? targetOutput.code.replace('OP-', '') : '1.1';
-      
-      setCode(`ACT-${opCodeNum}.${count}`);
+      setCode(generateDefaultActivityCode(resolvedProj, resolvedOutputId));
       setTitle('');
       setDescription('');
       setLocation(isId ? 'Aula Pertemuan Desa / Gedung Komunitas' : 'Village Hall / Community Center');
+      setProvince(resolvedProj?.province || 'Jawa Barat');
+      setRegency(resolvedProj?.targetLocations[0] || (isId ? 'Kabupaten Terkait' : 'Target Regency'));
       setStartDate(today);
       setEndDate(today);
       setBudgetAllocated(35000000);
       setBudgetSpent(0);
       setStatus('Direncanakan');
+      setLeadPerson(resolvedProj?.teamMembers[0]?.name || 'Project Officer');
     }
-  }, [isOpen, editingActivity, selectedOutputId, currentProject, isId]);
+  }, [isOpen, editingActivity, defaultProjectId, defaultOutputId, projects, isId]);
+
+  const handleProjectChange = (newProjId: string) => {
+    setSelectedProjId(newProjId);
+    const nextProj = projects.find(p => p.id === newProjId);
+    const firstOutcome = nextProj?.outcomes[0];
+    const firstOutput = firstOutcome?.outputs[0];
+    const nextOutputId = firstOutput?.id || '';
+    setSelectedOutcomeId(firstOutcome?.id || '');
+    setSelectedOutputId(nextOutputId);
+
+    if (!editingActivity && nextProj) {
+      setProvince(nextProj.province || 'Jawa Barat');
+      setRegency(nextProj.targetLocations[0] || (isId ? 'Kabupaten Terkait' : 'Target Regency'));
+      setLeadPerson(nextProj.teamMembers[0]?.name || 'Project Officer');
+      setCode(generateDefaultActivityCode(nextProj, nextOutputId));
+    }
+  };
+
+  const handleOutcomeChange = (newOutcomeId: string) => {
+    setSelectedOutcomeId(newOutcomeId);
+    const nextOutcome = currentProject?.outcomes.find(o => o.id === newOutcomeId);
+    const nextOutputId = nextOutcome?.outputs[0]?.id || '';
+    setSelectedOutputId(nextOutputId);
+
+    if (!editingActivity) {
+      setCode(generateDefaultActivityCode(currentProject, nextOutputId));
+    }
+  };
+
+  const handleOutputChange = (newOutputId: string) => {
+    setSelectedOutputId(newOutputId);
+    if (!editingActivity) {
+      setCode(generateDefaultActivityCode(currentProject, newOutputId));
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -195,7 +265,7 @@ export default function ActivityFormModal({
                 </label>
                 <select
                   value={selectedProjId}
-                  onChange={(e) => setSelectedProjId(e.target.value)}
+                  onChange={(e) => handleProjectChange(e.target.value)}
                   className="w-full p-2 bg-white border border-orange-200 rounded-lg text-slate-800 font-medium focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                 >
                   {projects.map(p => (
@@ -210,12 +280,14 @@ export default function ActivityFormModal({
                   2. {isId ? 'Pilih Outcome' : 'Select Outcome'}
                 </label>
                 <select
-                  value={selectedOutcomeId}
-                  onChange={(e) => setSelectedOutcomeId(e.target.value)}
+                  value={currentOutcome?.id || selectedOutcomeId}
+                  onChange={(e) => handleOutcomeChange(e.target.value)}
                   className="w-full p-2 bg-white border border-orange-200 rounded-lg text-slate-800 font-medium focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                 >
                   {currentProject?.outcomes.map(o => (
-                    <option key={o.id} value={o.id}>{o.code}: {o.title.substring(0, 28)}...</option>
+                    <option key={o.id} value={o.id} title={o.title}>
+                      {o.code}: {o.title.length > 32 ? `${o.title.substring(0, 32)}...` : o.title}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -227,12 +299,14 @@ export default function ActivityFormModal({
                 </label>
                 <select
                   value={selectedOutputId}
-                  onChange={(e) => setSelectedOutputId(e.target.value)}
+                  onChange={(e) => handleOutputChange(e.target.value)}
                   className="w-full p-2 bg-white border border-orange-200 rounded-lg text-slate-800 font-medium focus:outline-hidden focus:ring-2 focus:ring-orange-500"
                   required
                 >
                   {availableOutputs.map(op => (
-                    <option key={op.id} value={op.id}>{op.code}: {op.title.substring(0, 28)}...</option>
+                    <option key={op.id} value={op.id} title={op.title}>
+                      {op.code}: {op.title.length > 32 ? `${op.title.substring(0, 32)}...` : op.title}
+                    </option>
                   ))}
                 </select>
               </div>

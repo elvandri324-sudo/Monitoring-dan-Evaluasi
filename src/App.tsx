@@ -852,47 +852,103 @@ export default function App() {
       createdAt: activityData.createdAt || new Date().toISOString(),
     };
 
-    updateProjectAndSync(projectId, (p) => {
-      let activityUpdated = false;
+    const targetProject = projects.find((p) => p.id === projectId);
+    const hasTargetOutput = Boolean(
+      targetProject?.outcomes.some((oc) => oc.outputs.some((op) => op.id === outputId))
+    );
 
+    const changedProjects: Project[] = [];
+    const nextProjects = projects.map((p) => {
+      const containsActivity = p.outcomes.some((oc) =>
+        oc.outputs.some((op) => op.activities.some((a) => a.id === actId))
+      );
+
+      if (p.id !== projectId && !containsActivity) {
+        return p;
+      }
+
+      if (p.id !== projectId && containsActivity) {
+        const cleanedProject: Project = {
+          ...p,
+          outcomes: p.outcomes.map((oc) => ({
+            ...oc,
+            outputs: oc.outputs.map((op) => ({
+              ...op,
+              activities: op.activities.filter((a) => a.id !== actId),
+            })),
+          })),
+        };
+        changedProjects.push(cleanedProject);
+        return cleanedProject;
+      }
+
+      const stayingInSameOutput = p.outcomes.some((oc) =>
+        oc.outputs.some((op) => op.id === outputId && op.activities.some((a) => a.id === actId))
+      );
+
+      let placed = false;
       const updatedOutcomes = p.outcomes.map((oc) => ({
         ...oc,
         outputs: oc.outputs.map((op) => {
-          const hasExisting = op.activities.some((a) => a.id === actId);
-          if (hasExisting) {
-            activityUpdated = true;
+          if (stayingInSameOutput) {
+            if (op.id !== outputId) return op;
+            placed = true;
             return {
               ...op,
               activities: op.activities.map((a) => (a.id === actId ? newAct : a)),
             };
           }
 
-          if (op.id === outputId && !activityUpdated) {
-            activityUpdated = true;
+          const withoutAct = op.activities.filter((a) => a.id !== actId);
+          if (op.id === outputId) {
+            placed = true;
             return {
               ...op,
-              activities: [...op.activities, newAct],
+              activities: [...withoutAct, newAct],
             };
           }
 
-          return op;
+          return withoutAct.length === op.activities.length ? op : { ...op, activities: withoutAct };
         }),
       }));
 
-      if (!activityUpdated && updatedOutcomes[0]?.outputs[0]) {
+      if (!placed && !hasTargetOutput && updatedOutcomes[0]?.outputs[0]) {
+        const fallbackOp = updatedOutcomes[0].outputs[0];
+        const fallbackAct: Activity = { ...newAct, outputId: fallbackOp.id };
         updatedOutcomes[0] = {
           ...updatedOutcomes[0],
           outputs: updatedOutcomes[0].outputs.map((op, idx) =>
-            idx === 0 ? { ...op, activities: [...op.activities, newAct] } : op
+            idx === 0 ? { ...op, activities: [...op.activities, fallbackAct] } : op
           ),
         };
       }
 
-      return {
+      const updatedTargetProject: Project = {
         ...p,
         outcomes: updatedOutcomes,
       };
+      changedProjects.push(updatedTargetProject);
+      return updatedTargetProject;
     });
+
+    setProjects(nextProjects);
+
+    const updatedAttendances = attendances
+      .filter((att) => att.activityId === actId && att.projectId !== projectId)
+      .map((att) => ({ ...att, projectId }));
+    if (updatedAttendances.length > 0) {
+      const attMap = new Map(updatedAttendances.map((a) => [a.id, a]));
+      setAttendances((prev) => prev.map((a) => attMap.get(a.id) || a));
+    }
+
+    if (isCloudConnected) {
+      for (const changedProj of changedProjects) {
+        upsertRecordToCloud('projects', changedProj);
+      }
+      if (updatedAttendances.length > 0) {
+        batchUpsertRecordsToCloud('attendances', updatedAttendances);
+      }
+    }
 
     setShowActivityModal(false);
     setEditingActivity(null);
@@ -917,6 +973,173 @@ export default function App() {
     setAttendances((prev) => prev.filter((att) => att.activityId !== activityId));
     if (isCloudConnected && removedAttendanceIds.length > 0) {
       batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+    }
+  };
+
+  const handleBulkMoveActivitiesToOutput = (
+    activityIds: string[],
+    targetProjectId: string,
+    targetOutputId: string
+  ) => {
+    if (activityIds.length === 0 || !targetProjectId || !targetOutputId) return;
+    const idSet = new Set(activityIds);
+    const movedActivities: Activity[] = [];
+
+    // 1. Collect all selected activities in their existing order
+    for (const p of projects) {
+      for (const oc of p.outcomes || []) {
+        for (const op of oc.outputs || []) {
+          for (const act of op.activities || []) {
+            if (idSet.has(act.id)) {
+              movedActivities.push({ ...act, outputId: targetOutputId });
+            }
+          }
+        }
+      }
+    }
+    if (movedActivities.length === 0) return;
+
+    const targetProject = projects.find((p) => p.id === targetProjectId);
+    const hasTargetOutput = Boolean(
+      targetProject?.outcomes.some((oc) => oc.outputs.some((op) => op.id === targetOutputId))
+    );
+    if (!hasTargetOutput) return;
+
+    const changedProjects: Project[] = [];
+    const nextProjects = projects.map((p) => {
+      const hasAnySelected = p.outcomes.some((oc) =>
+        oc.outputs.some((op) => op.activities.some((a) => idSet.has(a.id)))
+      );
+
+      if (p.id !== targetProjectId && !hasAnySelected) {
+        return p;
+      }
+
+      const updatedOutcomes = p.outcomes.map((oc) => ({
+        ...oc,
+        outputs: oc.outputs.map((op) => {
+          const remaining = op.activities.filter((a) => !idSet.has(a.id));
+          if (p.id === targetProjectId && op.id === targetOutputId) {
+            // Preserve activities that were already in targetOutputId in-place, then append newly moved ones
+            const existingInTargetIds = new Set(
+              op.activities.filter((a) => idSet.has(a.id)).map((a) => a.id)
+            );
+            const updatedExistingInOrder = op.activities.map((a) =>
+              existingInTargetIds.has(a.id) ? { ...a, outputId: targetOutputId } : a
+            );
+            const newlyMovedHere = movedActivities.filter((a) => !existingInTargetIds.has(a.id));
+            return {
+              ...op,
+              activities: [...updatedExistingInOrder, ...newlyMovedHere],
+            };
+          }
+          return remaining.length === op.activities.length ? op : { ...op, activities: remaining };
+        }),
+      }));
+
+      const updatedProj: Project = { ...p, outcomes: updatedOutcomes };
+      changedProjects.push(updatedProj);
+      return updatedProj;
+    });
+
+    setProjects(nextProjects);
+
+    const updatedAttendances = attendances
+      .filter((att) => idSet.has(att.activityId) && att.projectId !== targetProjectId)
+      .map((att) => ({ ...att, projectId: targetProjectId }));
+    if (updatedAttendances.length > 0) {
+      const attMap = new Map(updatedAttendances.map((a) => [a.id, a]));
+      setAttendances((prev) => prev.map((a) => attMap.get(a.id) || a));
+    }
+
+    if (isCloudConnected) {
+      for (const changedProj of changedProjects) {
+        upsertRecordToCloud('projects', changedProj);
+      }
+      if (updatedAttendances.length > 0) {
+        batchUpsertRecordsToCloud('attendances', updatedAttendances);
+      }
+    }
+  };
+
+  const handleBulkUpdateActivityStatus = (
+    activityIds: string[],
+    newStatus: Activity['status']
+  ) => {
+    if (activityIds.length === 0) return;
+    const idSet = new Set(activityIds);
+    const changedProjects: Project[] = [];
+
+    const nextProjects = projects.map((p) => {
+      let projChanged = false;
+      const updatedOutcomes = p.outcomes.map((oc) => ({
+        ...oc,
+        outputs: oc.outputs.map((op) => {
+          const hasMatch = op.activities.some((a) => idSet.has(a.id) && a.status !== newStatus);
+          if (!hasMatch) return op;
+          projChanged = true;
+          return {
+            ...op,
+            activities: op.activities.map((a) =>
+              idSet.has(a.id) ? { ...a, status: newStatus } : a
+            ),
+          };
+        }),
+      }));
+
+      if (!projChanged) return p;
+      const updatedProj: Project = { ...p, outcomes: updatedOutcomes };
+      changedProjects.push(updatedProj);
+      return updatedProj;
+    });
+
+    if (changedProjects.length === 0) return;
+    setProjects(nextProjects);
+    if (isCloudConnected) {
+      for (const changedProj of changedProjects) {
+        upsertRecordToCloud('projects', changedProj);
+      }
+    }
+  };
+
+  const handleBulkDeleteActivities = (activityIds: string[]) => {
+    if (activityIds.length === 0) return;
+    const idSet = new Set(activityIds);
+    const removedAttendanceIds = attendances
+      .filter((att) => idSet.has(att.activityId))
+      .map((att) => att.id);
+
+    const changedProjects: Project[] = [];
+    const nextProjects = projects.map((p) => {
+      let projChanged = false;
+      const updatedOutcomes = p.outcomes.map((oc) => ({
+        ...oc,
+        outputs: oc.outputs.map((op) => {
+          const remaining = op.activities.filter((a) => !idSet.has(a.id));
+          if (remaining.length === op.activities.length) return op;
+          projChanged = true;
+          return { ...op, activities: remaining };
+        }),
+      }));
+
+      if (!projChanged) return p;
+      const updatedProj: Project = { ...p, outcomes: updatedOutcomes };
+      changedProjects.push(updatedProj);
+      return updatedProj;
+    });
+
+    setProjects(nextProjects);
+    if (removedAttendanceIds.length > 0) {
+      setAttendances((prev) => prev.filter((att) => !idSet.has(att.activityId)));
+    }
+
+    if (isCloudConnected) {
+      for (const changedProj of changedProjects) {
+        upsertRecordToCloud('projects', changedProj);
+      }
+      if (removedAttendanceIds.length > 0) {
+        batchDeleteRecordsFromCloud('attendances', removedAttendanceIds);
+      }
     }
   };
 
@@ -1982,6 +2205,9 @@ export default function App() {
           onOpenNewActivityModal={() => handleOpenNewActivity()}
           onOpenEditActivityModal={(act, pId, opId) => handleOpenEditActivity(act, pId, opId)}
           onDeleteActivity={handleDeleteActivity}
+          onBulkMoveActivitiesToOutput={handleBulkMoveActivitiesToOutput}
+          onBulkUpdateActivityStatus={handleBulkUpdateActivityStatus}
+          onBulkDeleteActivities={handleBulkDeleteActivities}
           onOpenNewBeneficiaryModal={() => {
             setEditingBeneficiary(null);
             setShowBeneficiaryModal(true);

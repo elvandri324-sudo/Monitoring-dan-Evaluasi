@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, MouseEvent } from 'react';
 import { 
   CalendarCheck2, 
   Plus, 
@@ -24,7 +24,10 @@ import {
   ChevronDown,
   ChevronRight,
   Eye,
-  X
+  X,
+  Check,
+  AlertTriangle,
+  FolderInput
 } from 'lucide-react';
 import { Project, Activity, Beneficiary, ActivityAttendance } from '../types';
 import { getAllActivitiesFromProjects, calculateDisaggregations, EnrichedActivityItem } from '../services/meEngine';
@@ -49,6 +52,9 @@ interface ActivityManagerProps {
   onOpenNewActivityModal: () => void;
   onOpenEditActivityModal?: (activity: Activity, projectId: string, outputId: string) => void;
   onDeleteActivity?: (projectId: string, activityId: string) => void;
+  onBulkMoveActivitiesToOutput?: (activityIds: string[], targetProjectId: string, targetOutputId: string) => void;
+  onBulkUpdateActivityStatus?: (activityIds: string[], newStatus: Activity['status']) => void;
+  onBulkDeleteActivities?: (activityIds: string[]) => void;
   onOpenNewBeneficiaryModal: () => void;
   onOpenImportCenter?: () => void;
 }
@@ -65,6 +71,9 @@ export default function ActivityManager({
   onOpenNewActivityModal,
   onOpenEditActivityModal,
   onDeleteActivity,
+  onBulkMoveActivitiesToOutput,
+  onBulkUpdateActivityStatus,
+  onBulkDeleteActivities,
   onOpenNewBeneficiaryModal,
   onOpenImportCenter
 }: ActivityManagerProps) {
@@ -85,6 +94,11 @@ export default function ActivityManager({
   const [sidebarPageSize, setSidebarPageSize] = useState<number>(10);
   const [participantPage, setParticipantPage] = useState<number>(1);
   const [participantPageSize, setParticipantPageSize] = useState<number>(15);
+  const [selectedActivityIds, setSelectedActivityIds] = useState<Set<string>>(new Set());
+  const [bulkMoveTargetKey, setBulkMoveTargetKey] = useState<string>('');
+  const [bulkStatusTarget, setBulkStatusTarget] = useState<Activity['status']>('Selesai');
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [searchBeneficiaryQuery, setSearchBeneficiaryQuery] = useState('');
   const [selectedBeneficiaryIdToAdd, setSelectedBeneficiaryIdToAdd] = useState('');
   const [participantRoleInput, setParticipantRoleInput] = useState<any>('Peserta');
@@ -401,6 +415,195 @@ export default function ActivityManager({
     });
   };
 
+  // Multiselect helpers for activities table
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3500);
+  };
+
+  useEffect(() => {
+    const existingActIdSet = new Set(allActivitiesList.map((item) => item.activity.id));
+    setSelectedActivityIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (existingActIdSet.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [allActivitiesList]);
+
+  const allOutputMoveOptions = useMemo(() => {
+    const opts: {
+      key: string;
+      projectId: string;
+      projectCode: string;
+      outcomeCode: string;
+      outputId: string;
+      outputCode: string;
+      outputTitle: string;
+    }[] = [];
+
+    const sourceProjects =
+      selectedProjectId !== 'all'
+        ? projects.filter((p) => p.id === selectedProjectId)
+        : projects;
+
+    for (const p of sourceProjects) {
+      for (const oc of p.outcomes || []) {
+        for (const op of oc.outputs || []) {
+          opts.push({
+            key: `${p.id}::${op.id}`,
+            projectId: p.id,
+            projectCode: p.code,
+            outcomeCode: oc.code,
+            outputId: op.id,
+            outputCode: op.code,
+            outputTitle: op.title,
+          });
+        }
+      }
+    }
+    return opts;
+  }, [projects, selectedProjectId]);
+
+  const filteredTableActivityIds = useMemo(
+    () => filteredTableActivities.map((item) => item.activity.id),
+    [filteredTableActivities]
+  );
+
+  const selectedFilteredCount = useMemo(
+    () => filteredTableActivityIds.filter((id) => selectedActivityIds.has(id)).length,
+    [filteredTableActivityIds, selectedActivityIds]
+  );
+
+  const isAllFilteredSelected =
+    filteredTableActivityIds.length > 0 && selectedFilteredCount === filteredTableActivityIds.length;
+
+  const selectedActivityItems = useMemo(
+    () => allActivitiesList.filter((item) => selectedActivityIds.has(item.activity.id)),
+    [allActivitiesList, selectedActivityIds]
+  );
+
+  const selectedTotalAttendancesCount = useMemo(
+    () => attendances.filter((att) => selectedActivityIds.has(att.activityId)).length,
+    [attendances, selectedActivityIds]
+  );
+
+  const handleToggleSelectActivity = (id: string, e?: MouseEvent) => {
+    if (e) e.stopPropagation();
+    setSelectedActivityIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleSelectOutputGroup = (groupIds: string[]) => {
+    const allInGroupSelected = groupIds.length > 0 && groupIds.every((id) => selectedActivityIds.has(id));
+    setSelectedActivityIds((prev) => {
+      const next = new Set(prev);
+      if (allInGroupSelected) {
+        groupIds.forEach((id) => next.delete(id));
+      } else {
+        groupIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllFiltered = () => {
+    setSelectedActivityIds((prev) => {
+      const next = new Set(prev);
+      if (isAllFilteredSelected) {
+        filteredTableActivityIds.forEach((id) => next.delete(id));
+      } else {
+        filteredTableActivityIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleClearSelection = () => {
+    setSelectedActivityIds(new Set());
+  };
+
+  const handleConfirmBulkMove = () => {
+    if (!bulkMoveTargetKey || selectedActivityIds.size === 0 || !onBulkMoveActivitiesToOutput) return;
+    const [targetProjectId, targetOutputId] = bulkMoveTargetKey.split('::');
+    if (!targetProjectId || !targetOutputId) return;
+    const movedCount = selectedActivityIds.size;
+    const targetOpt = allOutputMoveOptions.find((o) => o.key === bulkMoveTargetKey);
+    onBulkMoveActivitiesToOutput(Array.from(selectedActivityIds), targetProjectId, targetOutputId);
+    setSelectedActivityIds(new Set());
+    setBulkMoveTargetKey('');
+    showToast(
+      isId
+        ? `${movedCount} kegiatan berhasil dipindahkan ke ${targetOpt ? targetOpt.outputCode : 'Output tujuan'}.`
+        : `${movedCount} activities moved to ${targetOpt ? targetOpt.outputCode : 'target Output'}.`
+    );
+  };
+
+  const handleApplyBulkStatus = () => {
+    if (selectedActivityIds.size === 0 || !onBulkUpdateActivityStatus) return;
+    const count = selectedActivityIds.size;
+    onBulkUpdateActivityStatus(Array.from(selectedActivityIds), bulkStatusTarget);
+    showToast(
+      isId
+        ? `Status ${count} kegiatan diperbarui menjadi "${bulkStatusTarget}".`
+        : `Updated status of ${count} activities to "${bulkStatusTarget}".`
+    );
+  };
+
+  const handleExportSelectedPdf = () => {
+    if (selectedActivityIds.size === 0) return;
+    const selectedGroups: OutputActivityGroupForPdf[] = [];
+
+    for (const group of groupedByOutput) {
+      const matchedItems = group.items.filter((entry) => selectedActivityIds.has(entry.item.activity.id));
+      if (matchedItems.length === 0) continue;
+
+      const uniqueBenIds = new Set<string>();
+      let totalParticipants = 0;
+      for (const entry of matchedItems) {
+        const actAtts = attendanceListByActivityMap.get(entry.item.activity.id) || [];
+        totalParticipants += actAtts.length;
+        for (const att of actAtts) uniqueBenIds.add(att.beneficiaryId);
+      }
+
+      selectedGroups.push({
+        ...group,
+        totalParticipants,
+        uniqueParticipants: uniqueBenIds.size,
+        items: matchedItems,
+      });
+    }
+
+    if (selectedGroups.length === 0) {
+      showToast(isId ? 'Tidak ada kegiatan terpilih pada hasil filter saat ini.' : 'No selected activities in the current filter.');
+      return;
+    }
+
+    exportActivitiesByOutputToPDF(selectedGroups, language);
+  };
+
+  const handleConfirmBulkDelete = () => {
+    const idsToDelete: string[] = Array.from<string>(selectedActivityIds);
+    if (idsToDelete.length === 0 || !onBulkDeleteActivities) return;
+    onBulkDeleteActivities(idsToDelete);
+    setSelectedActivityIds(new Set());
+    setShowBulkDeleteModal(false);
+    showToast(
+      isId
+        ? `${idsToDelete.length} kegiatan terpilih berhasil dihapus.`
+        : `${idsToDelete.length} selected activities deleted.`
+    );
+  };
+
   const filteredDropdownBeneficiaries = useMemo(() => {
     const q = searchBeneficiaryQuery.trim().toLowerCase();
     const matched = q
@@ -503,6 +706,14 @@ export default function ActivityManager({
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 bg-white text-slate-900 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 border border-orange-200 text-xs font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
       {/* Top Header */}
       <div className="bg-white rounded-xl p-5 border border-orange-100 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -735,28 +946,168 @@ export default function ActivityManager({
             </div>
 
             {/* Clean Summary Strip */}
-            <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-orange-100 text-xs text-slate-600">
-              <span>
-                {isId ? 'Total Output:' : 'Total Outputs:'}{' '}
-                <strong className="text-slate-900 tabular-nums">{tableTotals.outputCount}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span>
-                {isId ? 'Total Kegiatan:' : 'Total Activities:'}{' '}
-                <strong className="text-slate-900 tabular-nums">{tableTotals.activityCount}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span>
-                {isId ? 'Total Kehadiran Peserta:' : 'Total Participations:'}{' '}
-                <strong className="text-orange-700 tabular-nums">{tableTotals.totalParticipants.toLocaleString('id-ID')}</strong>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span>
-                {isId ? 'Peserta Unik:' : 'Unique Participants:'}{' '}
-                <strong className="text-emerald-700 tabular-nums">{tableTotals.uniqueParticipants.toLocaleString('id-ID')}</strong>
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-orange-100 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-4">
+                <span>
+                  {isId ? 'Total Output:' : 'Total Outputs:'}{' '}
+                  <strong className="text-slate-900 tabular-nums">{tableTotals.outputCount}</strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span>
+                  {isId ? 'Total Kegiatan:' : 'Total Activities:'}{' '}
+                  <strong className="text-slate-900 tabular-nums">{tableTotals.activityCount}</strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span>
+                  {isId ? 'Total Kehadiran Peserta:' : 'Total Participations:'}{' '}
+                  <strong className="text-orange-700 tabular-nums">{tableTotals.totalParticipants.toLocaleString('id-ID')}</strong>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span>
+                  {isId ? 'Peserta Unik:' : 'Unique Participants:'}{' '}
+                  <strong className="text-emerald-700 tabular-nums">{tableTotals.uniqueParticipants.toLocaleString('id-ID')}</strong>
+                </span>
+              </div>
+
+              {filteredTableActivityIds.length > 0 && (
+                <div className="flex items-center gap-2">
+                  {selectedActivityIds.size > 0 && (
+                    <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200 tabular-nums">
+                      <Check className="w-3 h-3 text-orange-600" />
+                      {selectedActivityIds.size} {isId ? 'dipilih' : 'selected'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllFiltered}
+                    className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-lg text-[11px] font-semibold transition whitespace-nowrap shrink-0"
+                  >
+                    {isAllFilteredSelected
+                      ? isId
+                        ? 'Batalkan Semua Pilihan'
+                        : 'Deselect All'
+                      : isId
+                      ? `Pilih Semua (${filteredTableActivityIds.length})`
+                      : `Select All (${filteredTableActivityIds.length})`}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+
+          {/* FLOATING / STICKY MULTISELECT ACTION BAR */}
+          {selectedActivityIds.size > 0 && (
+            <div className="bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 text-white rounded-xl p-4 shadow-xl shadow-orange-200/60 border border-orange-400 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-white/20 text-white border border-white/30 flex items-center justify-center font-bold text-xs tabular-nums shrink-0">
+                  {selectedActivityIds.size}
+                </div>
+                <div>
+                  <h4 className="font-bold text-xs sm:text-sm text-white flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-amber-100" />
+                    <span>
+                      {selectedActivityIds.size}{' '}
+                      {isId ? 'Kegiatan Terpilih' : 'Selected Activities'}
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-orange-50">
+                    {isId
+                      ? 'Pindahkan ke Output lain, ubah status, ekspor PDF, atau hapus sekaligus.'
+                      : 'Move to another Output, update status, export PDF, or delete in bulk.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Bulk Move to Output */}
+                {isAdmin && onBulkMoveActivitiesToOutput && allOutputMoveOptions.length > 0 && (
+                  <div className="flex items-center gap-1.5 bg-white/15 p-1 rounded-xl border border-white/25">
+                    <FolderInput className="w-3.5 h-3.5 text-amber-100 ml-1.5 shrink-0" />
+                    <select
+                      value={bulkMoveTargetKey}
+                      onChange={(e) => setBulkMoveTargetKey(e.target.value)}
+                      aria-label={isId ? 'Pilih Output Tujuan' : 'Select Target Output'}
+                      className="text-xs bg-white text-slate-800 font-medium rounded-lg px-2.5 py-1.5 max-w-[230px] focus:outline-hidden"
+                    >
+                      <option value="">
+                        {isId ? '-- Pindah ke Output --' : '-- Move to Output --'}
+                      </option>
+                      {allOutputMoveOptions.map((opt) => (
+                        <option key={opt.key} value={opt.key} title={`${opt.projectCode} · ${opt.outcomeCode} / ${opt.outputCode} — ${opt.outputTitle}`}>
+                          {projects.length > 1 ? `${opt.projectCode} · ` : ''}
+                          {opt.outputCode}: {opt.outputTitle.length > 34 ? `${opt.outputTitle.slice(0, 34)}...` : opt.outputTitle}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!bulkMoveTargetKey}
+                      onClick={handleConfirmBulkMove}
+                      className="px-3 py-1.5 bg-white hover:bg-orange-50 disabled:opacity-50 text-orange-800 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0"
+                    >
+                      {isId ? 'Pindahkan' : 'Move'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Bulk Status Update */}
+                {isAdmin && onBulkUpdateActivityStatus && (
+                  <div className="flex items-center gap-1.5 bg-white/15 p-1 rounded-xl border border-white/25">
+                    <select
+                      value={bulkStatusTarget}
+                      onChange={(e) => setBulkStatusTarget(e.target.value as Activity['status'])}
+                      aria-label={isId ? 'Pilih Status Baru' : 'Select New Status'}
+                      className="text-xs bg-white text-slate-800 font-medium rounded-lg px-2.5 py-1.5 focus:outline-hidden"
+                    >
+                      <option value="Direncanakan">{isId ? 'Direncanakan' : 'Planned'}</option>
+                      <option value="Sedang Berjalan">{isId ? 'Sedang Berjalan' : 'In Progress'}</option>
+                      <option value="Selesai">{isId ? 'Selesai' : 'Completed'}</option>
+                      <option value="Tertunda">{isId ? 'Tertunda' : 'Delayed'}</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkStatus}
+                      className="px-3 py-1.5 bg-white hover:bg-orange-50 text-orange-800 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0"
+                    >
+                      {isId ? 'Ubah Status' : 'Set Status'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Export Selected PDF */}
+                <button
+                  type="button"
+                  onClick={handleExportSelectedPdf}
+                  className="px-3 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>PDF ({selectedActivityIds.size})</span>
+                </button>
+
+                {/* Bulk Delete */}
+                {isAdmin && onBulkDeleteActivities && (
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkDeleteModal(true)}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isId ? `Hapus (${selectedActivityIds.size})` : `Delete (${selectedActivityIds.size})`}</span>
+                  </button>
+                )}
+
+                {/* Clear Selection */}
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="p-1.5 text-orange-100 hover:text-white hover:bg-white/20 rounded-xl transition shrink-0"
+                  title={isId ? 'Batalkan Semua Pilihan' : 'Clear Selection'}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Output-Grouped Tables */}
           {groupedByOutput.length > 0 ? (
@@ -767,6 +1118,11 @@ export default function ActivityManager({
                 const currentGroupPage = Math.min(outputPages[group.outputId] || 1, totalGroupPages);
                 const startIdx = (currentGroupPage - 1) * tablePageSize;
                 const paginatedGroupItems = group.items.slice(startIdx, startIdx + tablePageSize);
+                const groupActivityIds = group.items.map((entry) => entry.item.activity.id);
+                const selectedInGroupCount = groupActivityIds.filter((id) => selectedActivityIds.has(id)).length;
+                const isAllGroupSelected =
+                  groupActivityIds.length > 0 && selectedInGroupCount === groupActivityIds.length;
+                const isSomeGroupSelected = selectedInGroupCount > 0 && !isAllGroupSelected;
 
                 return (
                   <div
@@ -800,6 +1156,11 @@ export default function ActivityManager({
                       </div>
 
                       <div className="flex items-center gap-3 text-xs shrink-0 pl-6 sm:pl-0 tabular-nums">
+                        {selectedInGroupCount > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200 font-bold text-[11px]">
+                            {selectedInGroupCount} {isId ? 'dipilih' : 'selected'}
+                          </span>
+                        )}
                         <span className="text-slate-600 font-medium">
                           <strong className="text-slate-900">{group.items.length}</strong> {isId ? 'Kegiatan' : 'Activities'}
                         </span>
@@ -821,6 +1182,29 @@ export default function ActivityManager({
                           <table className="w-full text-left text-xs border-collapse">
                             <thead>
                               <tr className="bg-gradient-to-r from-orange-600 to-amber-500 text-white font-semibold">
+                                <th className="py-2.5 px-3 w-10 text-center">
+                                  <div className="flex items-center justify-center">
+                                    <input
+                                      type="checkbox"
+                                      ref={(el) => {
+                                        if (el) el.indeterminate = isSomeGroupSelected;
+                                      }}
+                                      checked={isAllGroupSelected}
+                                      onChange={() => handleToggleSelectOutputGroup(groupActivityIds)}
+                                      className="w-4 h-4 rounded border-white/60 text-orange-600 focus:ring-white cursor-pointer accent-orange-600"
+                                      title={
+                                        isAllGroupSelected
+                                          ? isId
+                                            ? 'Batalkan semua di Output ini'
+                                            : 'Deselect all in this Output'
+                                          : isId
+                                          ? 'Pilih semua kegiatan di Output ini'
+                                          : 'Select all activities in this Output'
+                                      }
+                                      aria-label={isId ? `Pilih semua kegiatan ${group.outputCode}` : `Select all ${group.outputCode} activities`}
+                                    />
+                                  </div>
+                                </th>
                                 <th className="py-2.5 px-3 w-10 text-center">No</th>
                                 <th className="py-2.5 px-3 w-28">{isId ? 'Kode' : 'Code'}</th>
                                 <th className="py-2.5 px-3">{isId ? 'Nama Kegiatan' : 'Activity Name'}</th>
@@ -835,15 +1219,38 @@ export default function ActivityManager({
                             <tbody className="divide-y divide-orange-100/70">
                               {paginatedGroupItems.map(({ item, participantCount, femaleCount, maleCount }, idx) => {
                                 const act = item.activity;
+                                const isChecked = selectedActivityIds.has(act.id);
                                 return (
-                                  <tr key={act.id} className="hover:bg-orange-50/40 transition">
+                                  <tr
+                                    key={act.id}
+                                    onClick={() => handleToggleSelectActivity(act.id)}
+                                    className={`transition cursor-pointer ${
+                                      isChecked
+                                        ? 'bg-orange-50/80 hover:bg-orange-100/60'
+                                        : 'hover:bg-orange-50/40'
+                                    }`}
+                                  >
+                                    <td
+                                      className="py-2.5 px-3 text-center"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <div className="flex items-center justify-center">
+                                        <input
+                                          type="checkbox"
+                                          checked={isChecked}
+                                          onChange={(e) => handleToggleSelectActivity(act.id, e)}
+                                          className="w-4 h-4 rounded border-orange-300 text-orange-600 focus:ring-orange-500 cursor-pointer accent-orange-600"
+                                          aria-label={`Select ${act.code} ${act.title}`}
+                                        />
+                                      </div>
+                                    </td>
                                     <td className="py-2.5 px-3 text-center text-slate-400 font-mono tabular-nums">
                                       {startIdx + idx + 1}
                                     </td>
                                     <td className="py-2.5 px-3 font-bold text-orange-800 whitespace-nowrap tabular-nums">
                                       {act.code}
                                     </td>
-                                    <td className="py-2.5 px-3 min-w-[220px]">
+                                    <td className="py-2.5 px-3 min-w-[220px]" onClick={(e) => e.stopPropagation()}>
                                       <button
                                         type="button"
                                         onClick={() => handleOpenActivityDetail(act.id)}
@@ -892,7 +1299,7 @@ export default function ActivityManager({
                                     <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
                                       {participantCount.toLocaleString('id-ID')}
                                     </td>
-                                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                    <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                                       <div className="inline-flex items-center justify-end gap-1.5">
                                         <button
                                           type="button"
@@ -1212,7 +1619,11 @@ export default function ActivityManager({
                       <button
                         onClick={() => {
                           if (onOpenEditActivityModal && activeProject) {
-                            onOpenEditActivityModal(activeActivity, activeProject.id, activeActivity.outputId);
+                            onOpenEditActivityModal(
+                              activeActivity,
+                              activeProject.id,
+                              activeActivityItem?.outputId || activeActivity.outputId
+                            );
                           }
                         }}
                         className="px-2.5 py-1 bg-orange-50 hover:bg-orange-100 text-orange-800 rounded-lg text-xs font-semibold flex items-center gap-1 border border-orange-200 transition"
@@ -1565,6 +1976,101 @@ export default function ActivityManager({
           </div>
         )}
       </div>
+      )}
+
+      {/* Bulk Delete Activities Confirmation Modal */}
+      {showBulkDeleteModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center gap-3 text-rose-600">
+              <div className="w-11 h-11 rounded-xl bg-rose-100 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-6 h-6 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-base">
+                  {isId
+                    ? `Hapus ${selectedActivityIds.size} Kegiatan Terpilih?`
+                    : `Delete ${selectedActivityIds.size} Selected Activities?`}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isId
+                    ? 'Konfirmasi penghapusan massal kegiatan beserta riwayat presensi terkait.'
+                    : 'Confirm bulk deletion of activities and their attendance logs.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 text-xs space-y-2">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-200">
+                <span className="font-semibold text-slate-700">
+                  {isId ? 'Daftar kegiatan yang akan dihapus:' : 'Activities to be deleted:'}
+                </span>
+                <span className="font-bold text-rose-700 tabular-nums">
+                  {selectedActivityIds.size} {isId ? 'kegiatan' : 'activities'}
+                </span>
+              </div>
+
+              <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
+                {selectedActivityItems.slice(0, 6).map((item) => (
+                  <div key={item.activity.id} className="flex justify-between text-slate-700 text-[11px] py-0.5 gap-2">
+                    <span className="font-medium truncate">
+                      • {item.activity.title}
+                    </span>
+                    <span className="font-mono text-slate-400 shrink-0 tabular-nums">
+                      {item.activity.code}
+                    </span>
+                  </div>
+                ))}
+                {selectedActivityItems.length > 6 && (
+                  <div className="text-[11px] font-semibold text-slate-500 italic pt-1">
+                    {isId
+                      ? `...dan ${selectedActivityItems.length - 6} kegiatan lainnya.`
+                      : `...and ${selectedActivityItems.length - 6} more activities.`}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 flex justify-between text-[11px]">
+                <span className="text-slate-500">
+                  {isId ? 'Catatan presensi yang akan ikut terhapus:' : 'Attendance logs to be removed:'}
+                </span>
+                <span className="font-bold text-amber-700 tabular-nums">
+                  {selectedTotalAttendancesCount.toLocaleString('id-ID')} {isId ? 'presensi' : 'attendances'}
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-rose-50 p-3 rounded-xl border border-rose-200 text-[11px] text-rose-900 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>{isId ? 'Peringatan:' : 'Warning:'}</strong>{' '}
+                {isId
+                  ? 'Penghapusan massal ini bersifat permanen dan tidak dapat dibatalkan.'
+                  : 'This bulk deletion is permanent and cannot be undone.'}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowBulkDeleteModal(false)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition"
+              >
+                {isId ? 'Batal' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmBulkDelete}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl shadow-2xs transition flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {isId ? `Hapus ${selectedActivityIds.size} Kegiatan` : `Delete ${selectedActivityIds.size} Activities`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
